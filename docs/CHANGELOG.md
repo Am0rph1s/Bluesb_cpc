@@ -31,6 +31,17 @@ Aquest fitxer recull el detall cronolÃ²gic de les sessions i fites del project
   del guard correctes, però A/B 13,739 fps sense cap guany i el marge baixava a 54 B.
   Revertit al checkpoint `checkpoint-2026-11-26-guard`.
 
+### 26/11/2026 - Hit-check d'enemics en ASM (C6)
+
+- `en2_hit_box` passa a ASM, preservant exactament dead, kind 8, X unsigned,
+  Y signed i les alçades per tipus. Els paràmetres van a scratch de CODE per
+  no ampliar els 510 B de `_DATA` ni tocar `bc_*` (`bc_c` és la velocitat de la caixa).
+- Validació: 660/660 casos sintètics, incluïts límits signed i totes les fronteres;
+  prova funcional `cvx=-8/+8` amb direcció FF/01 i hit/dead correctes.
+- A/B repetit `MU→MU`: checkpoint 13,750 fps (72,73 ms) → 14,553 fps (68,71 ms).
+- C6: 7.916 B (62 B menys), `_DATA` 510 B, `L1ENEMI` 7.559 B / 16 sectors.
+- Build, CRCs i arrencada ZEsarUX validades.
+
 ### 22/11/2026 - Primera passada L4 (egou): animacions i spawns
 
 Auditoria comparativa DOS vs port del nivell 4 (`level_idx=3`, MAP3/TRIG3/

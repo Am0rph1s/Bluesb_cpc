@@ -23,8 +23,9 @@ El joc complet (tots 6 nivells + selector de personatge/mapa `FRONT`) cap en **u
 
 ### 1.1 Rendiment actual (actualitzat 26/11/2026, cpcse, doble buffer estable)
 
-**Checkpoint de reinici**: `5bd253f`, etiqueta `stable-2026-11-26-14fps`.
-Anterior: `f33482d`, etiqueta `checkpoint-2026-11-26-good`.
+**Checkpoint de reinici**: `cd5ff8c`, etiqueta `stable-2026-11-26-hitcheck`.
+Anteriors: `7183cdc` (hit-check ASM), `5bd253f` (`stable-2026-11-26-14fps`) i
+`f33482d` (`checkpoint-2026-11-26-good`).
 
 Després dels canvis de memòria, broadphase ASM, flip inline i HUD wrap segmentat:
 - L1 quiet en spawn: **23,4 fps** (42,7 ms/frame).
@@ -33,6 +34,7 @@ Després dels canvis de memòria, broadphase ASM, flip inline i HUD wrap segment
 - Microbenchmarks: broadphase sense candidats **0,73 ms**; flip **18,33 → 14,33 ms**; HUD `hc_copy8` fast **4,20 ms**, wrap **8,67 ms** (abans ~16 ms).
 - A/B controlat `MU→MU` (122 frames, `cam_x4=0..76`): checkpoint **13,739 fps** → guard ultra exacte + inline `calc_tile_hl` **13,754 fps**. Dins del soroll: cap regressió, guany ocult pel pacing VSYNC.
 - Guard del jugador validat amb **32.768 inicis reals** simulats i **190/190** proves byte a byte de VRAM/fons.
+- Hit-check d'enemics en ASM (C6): **660/660** casos sintètics i direcció de caixa `cvx±` correcta. A/B repetit **13,750 → 14,553 fps** (72,73 → 68,71 ms).
 
 **Sostre acceptat històric** (test real d'usuari + `g_ticks` 300 Hz, 21/11/2026):
 - **25 fps** (40 ms): quiet / 0-1 enemics sense scroll.
@@ -117,8 +119,8 @@ patch `0x177=C9` per conduir (restaurar `0x177=F3`). Detall i mètode:
 |    - 0x4B14..0x4BFD: s_spawn (234 B)                                            |
 |    - 0x4C00..0x57FF: cache de 6 cel·les (6 x 512 B) [M1 v7]                     |
 |    - 0x5800..0x59FF: estat de la cache + _DATA d'enemics                       |
-|    - 0x5A00..0x7928: codi compartit d'enemics (inclou _hud_copy + dispatcher)   |
-|    - 0x7928..0x79FF: lliure; 0x7A00..0x7FFF: pool de fons (6 x 256 B)          |
+|    - 0x5A00..0x78EC: codi compartit d'enemics (inclou _hud_copy + dispatcher)   |
+|    - 0x78EC..0x79FF: lliure; 0x7A00..0x7FFF: pool de fons (6 x 256 B)          |
 |  Banc C7 (RAM 7): Frames Jake/Elwood + buffers + restore jugador 0x7E80 (75 B)  |
 |    + LUT de hflip a 0x7F00                                                      |
 +---------------------------------------------------------------------------------+

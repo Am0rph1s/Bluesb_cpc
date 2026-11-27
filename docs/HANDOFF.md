@@ -31,7 +31,7 @@ Port 1:1 del clàssic de Titus Software per a CPC 6128. El joc inclou **6 nivell
 | **L1** | `magasin` | **Completat i estable** | Ascensors, cintes, peixeres, ocells, caixes/globus/paraigües, sales, clipping de reixa. |
 | **L2** | `ent` | **En validació fina** | Premses hidràuliques, àcid, trampolins, aigua/dessaignament, rampes `op32..39`, gel, xemeneia, enemics/projectils. |
 | **L3** | `prison` | **Integrat i jugable** | `L3WORLD.PAK` + `L3C1.PAK`, reixes `type 6`, palanques, trampilles, forats d'1 tile ajupit, bazuka `op3`. Projectil del presidiari i instrument de sala corregits. Pendents movers `type 5`/`23`. |
-| **L4** | `egou` | **Primera passada / auditoria 27/11** | Natació `tt==11/12`, línia de flotació, 20 seqüències animades (165 spans), 16 celes, rates/aranya/peixos. Selecció estratègica de 26 enemics: fora un patruller duplicat i 3 peixos grans redundants. Blockers diagnoticats: canonades `op4..13` i tractament d'aigua/rampes `tt13..15`. |
+| **L4** | `egou` | **Primera passada / auditoria 27/11** | Art editat reimportat amb la paleta L4 (16 colors únics); animació dels discos `b4=83` desactivada (111 spans). Natació `tt==11/12`, 16 celes, rates/aranya/peixos. Selecció estratègica de 26 enemics. Blockers diagnoticats: canonades `op4..13` i tractament d'aigua/rampes `tt13..15`. |
 | **L5** | `ville` | **Integrat** | `L5WORLD.PAK` + `L5C1.PAK`, bastides, paleta Mode 0 ajustada. |
 | **L6** | `concert` | **Integrat** | 2 ascensors d'escenari, spans de focus, endgame `trigger_func_op40`. |
 

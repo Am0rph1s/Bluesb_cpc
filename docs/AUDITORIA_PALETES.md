@@ -143,6 +143,16 @@ Captures: `scratch/palette_fit/L1..L6_screen.bmp`. A L4 es confirma visualment q
 el **vestit de Jake ja és blau marí** (abans cian) i que l'aigua de les clavegueres
 recupera el blau marí del master editat.
 
+### 3.5 Reimportació verificada de L4 (27/11/2026)
+
+- `tools/reimport_level.py 3 --no-build` ha sincronitzat `tileset_edit.png` i
+  `enemies_cpc.png` amb els binaris de L4 fent servir la paleta L4 existent.
+- `palette_audit.py`: L4 amb **16/16 colors únics**, cap duplicat i cap
+  desincronització PNG↔binari.
+- `verify_palettes.py`: la paleta runtime de L4 és idèntica a
+  `4B 47 5E 46 44 57 5F 40 45 58 5D 54 5C 4C 55 5B`; contracte `0/1/4/11` OK.
+- No s'ha modificat cap paleta ni cap art de Jake/Elwood.
+
 ---
 
 ## 4. Eines

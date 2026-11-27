@@ -4,6 +4,19 @@ Aquest fitxer recull el detall cronolÃ²gic de les sessions i fites del project
 
 ---
 
+### 27/11/2026 - Art editat de L4 i discos estàtics
+
+- Reimportació focalitzada de `graphics_edit/level4_sewers/edit/` amb
+  `tools/reimport_level.py 3`: tileset i enemics sincronitzats amb el master
+  editable i la paleta L4 vigent (16/16 colors únics, contracte `0/1/4/11`).
+- Desactivada a L4 la seqüència de discos `b4=83` (`48/50/80/82/100/102`),
+  igual que a L1–L3. Els spans animats baixen de **165 a 111** i el tile del
+  disc queda estàtic en runtime; les comportes `b4=67/68` es mantenen.
+- Build + smoke DSK OK; paleta L4 idèntica a ZEsarUX i captura CPCSyntaxError
+  de la zona de discos estàtics.
+
+---
+
 ### 27/11/2026 - Selecció estratègica L3/L4 i auditoria inicial L4
 
 - **L3**: es descarta el guardià redundant slot 2 de la zona inicial dreta i es

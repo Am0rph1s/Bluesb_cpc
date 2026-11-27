@@ -131,6 +131,10 @@ def build_level_pkg(level_idx=0, out_dir=None):
     # seu Banc 5 (afegir-les totes feia petar L1 a 0x805A).
     if level_idx == 3:
         anim_seqs.update(load_dos_anim_seqs(staticres_path, arrays))
+        # b4=83 és l'animació dels discos de vinil (48/50/80/82/100/102).
+        # Es manté desactivada a L4, igual que a L1-L3, per evitar el cost
+        # de repintar els nombrosos spans de discos amb el presupost de Z80.
+        anim_seqs.pop(83, None)
     elif level_idx == 2:
         dos_seqs = load_dos_anim_seqs(staticres_path, arrays)
         for k in (0, 1, 2, 3, 6, 9, 10, 15, 69):

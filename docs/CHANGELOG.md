@@ -4,6 +4,52 @@ Aquest fitxer recull el detall cronolÃ²gic de les sessions i fites del project
 
 ---
 
+### 27/11/2026 - Lot QA CPCSE: projectil L3, instruments, HUD i mort en escala
+
+- **L3-004**: cela 15 regenerada com a projectil complet de 16 px (SQV 22),
+  blitter amb amplada/offset correctes, velocitat ±32, spawn centre→vora
+  (`enemic±8`, `g_en_y+22`), caixa DOS 24×20 i coet girat llegit des del byte 0.
+- **L3-003**: `pack_level.py` usa els tiles originals d'instrument per nivell
+  (159/60/149/234/65); L3 torna a recollir l'instrument de les sales.
+- **HUD-001**: els slots anteriors es pinten en color també quan s'entra
+  directament a un nivell amb `g_has_instrument=0`.
+- **ALL-001**: en entrar en mort s'alliberen `s_climb_prev`, terra i ascensor;
+  Jake torna a caure abans del respawn.
+- **ALL-002**: l'intent de canvi d'ordre de sprites es va revertir perquè
+  tapava les reixes de foreground de L1; queda diagnosticat, fora del lot.
+- Verificació: build multipass, `smoke_test --dsk-only`, ZEsarUX boot OK i
+  proves deterministes CPCSyntaxError (bola 16 px/vx32/draw8×7, hitbox 3→2,
+  instrument de sala, HUD L3 i mort en escala `py 82→98`).
+- Build: resident 13.880 B / 200 B de marge; C6 8.191 B / 1 B abans del pool;
+  GAME CRC `0xB76A`.
+
+---
+
+### 27/11/2026 - Hit-box ASM: filtre X corregit + documentació completa
+
+- **Bug de Jake sol**: `en2_hit_box_fast` tenia el filtre horitzontal invertit
+  (`ld a,(xw); cp l; jr nc`): descartava els enemics amb `dx < xw` (dins
+  l'abast) i acceptava els de `dx > xw` (fora). Jake moria sense col·lisió real.
+- **Correcció** (`7183cdc`): es carrega `xw` a B i es compara `dx < xw`;
+  `jr nc` descarta `dx >= xw`, exactament com el filtre C original.
+- Verificació ZEsarUX: 15 s quiet + 10 s caminant amb `lives=3` i `dying=0`;
+  col·lisió real (teleport a `x=250`) → `lives 3→2`. Build i
+  `smoke_test --dsk-only` OK (game 15411 B, CRC `0xBA26`).
+- **Documentació actualitzada a fons**:
+  * `docs/HANDOFF.md` reescrit com a guia unificada: 6 nivells, rendiment,
+    regles, mapa de memòria actual, pipeline de frame, disc, build/testing,
+    pendents i límits.
+  * `README.md` reescrit amb l'estat real: 23 fitxers, 174/180 blocs,
+    resident 13.868 B / marge 212 B / pila 622 B, L1 23,4 fps quiet i
+    14,6 fps caminant, arquitectura C0/C1/C4/C5/C6/C7 i verificació.
+  * Comentaris de codi sincronitzats: `src/enemy.h` (C6 `0x5A00`, cache 6
+    slots), `src/hud_bank.c` (HUD `0x4C01..0x4FFF`), `src/main.c` (pacing
+    real, no 25 Hz fixos), `tools/build.py` (slots C6 `0x5A00`),
+    `engine/stack_canary.h` (watermark 75-83 B) i
+    `engine/enemy_flip_lut.s` marcat com a històric/no enllacat.
+
+---
+
 ### 26/11/2026 - Checkpoint i optimitzacions ASM de framerate
 
 - Punt de reinici: commit `f33482d`, etiqueta `checkpoint-2026-11-26-good`.

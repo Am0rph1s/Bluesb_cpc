@@ -1,3 +1,5 @@
+> **Document històric de L3.** L'estat vigent és a [`docs/HANDOFF.md`](HANDOFF.md).
+
 # Estat L3 / C1 / C2-C3 (27/10/2026)
 
 Document de treball per no perdre el fil. **No és documentació de disseny

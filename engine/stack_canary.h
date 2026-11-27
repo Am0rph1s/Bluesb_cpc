@@ -6,7 +6,8 @@
 // Canari de pila resident per detectar desbordaments de SP cap a _DATA.
 // Amb _DATA a 0x3800, el canari es deixa a 0x3D80: hi ha ~80 B de separacio
 // i queden ~622 B de pila util fins a SP=0x3FFE. El watermark de L1 amb
-// scroll+enemics ha mesurat un maxim de 83 B; cal repetir la prova a tots
+// scroll+enemics ha mesurat 75-83 B (maxim conservador: 83 B); cal
+// repetir la prova a tots
 // els nivells abans de tornar a apretar aquest valor.
 #define CANARY_ADDR   0x3D80
 #define CANARY_MAGIC  0xAA55

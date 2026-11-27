@@ -708,7 +708,7 @@ def parse_spawn_header(path):
 
 def build_enemybank(force, level_idx=None):
     """Imatge C6 (walkers L1): frames ENEMI1.BIN a 0x4000 + codi linkat a
-    ENEMY_BASE (taula engine/enemy_table.s primera: slots fixos 0x5200+3k)
+    ENEMY_BASE (taula engine/enemy_table.s primera: slots fixos 0x5A00+3k)
     + dades a ENEMY_DATA. Retorna obj/ENEMI.BIN (concatenat, llest pel DSK).
     Requereix bank_equ.s fresc (el genera build_bank: cridar despres)."""
     obj = os.path.join(PROJ, "obj")

@@ -5,13 +5,13 @@
 // Generat per tools/build.py. NO EDITAR.
 #define GAME_START 0x13D0
 #define GAME_LEN 15411
-#define GAME_CRC 0xBA26
+#define GAME_CRC 0xB76A
 #define FDC_LEN 913
 #define CRC_FDC 0x4B66
 #define FRONT_LEN 2608
 #define CRC_FRONT 0xC07A
 #define MUS_LEN 8414
-#define CRC_MUS 0x1FE3
+#define CRC_MUS 0xBEB1
 // HOLD musica ISR (_g_mus_hold del GAME): el starter el neteja a
 // s_start (reboot calent podria dur brossa = ISR muda per sempre).
 #define MUS_HOLD_ADDR 0x380E

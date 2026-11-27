@@ -1,229 +1,239 @@
 # Guia d'Arquitectura i Estat del Projecte — Blues Brothers CPC
 
-> **Document de referència unificat** · **Branca**: `fix-c1-l3-unlock` · **Actualitzat**: 12/11/2026
-> **Repo**: `https://github.com/Am0rph1s/Bluesb_cpc`
-> **Target**: Amstrad CPC 6128 (128 KB RAM) — Z80 @ 4 MHz, Mode 0 (16 colors), SDCC 4.5.0 + sdasz80, build Python 3, disc únic DSK de 180 KB.
+> **Document de referència unificat** · **Branca**: `fix-c1-l3-unlock` · **Actualitzat**: 27/11/2026
+> **Repo**: https://github.com/Am0rph1s/Bluesb_cpc
+> **Target**: Amstrad CPC 6128 (128 KB), Z80 @ 4 MHz, Mode 0 (160×200, 16 colors), SDCC 4.5.0 + sdasz80, build Python 3, disc únic DSK de 180 KB.
 > Per al detall cronològic de sessions anteriors, consulta [`docs/CHANGELOG.md`](CHANGELOG.md).
 
 ---
 
-## 1. Estat Actual del Projecte
+## 1. Resum executiu
 
-El joc complet (tots 6 nivells + selector de personatge/mapa `FRONT`) cap en **un sol disc `.dsk` de 180 KB** (`bluesb.dsk`), amb compilació incremental en ~7 segons (`tools/build.py` + accelerador natiu C# `tools/zx0_native.cs` + memòria cau SHA-256).
+Port 1:1 del clàssic de Titus Software per a CPC 6128. El joc inclou **6 nivells**, selector de personatge/mapa, introducció, final i banda sonora AKG, tot en un **sol disc de 180 KB**.
 
-### Estat per nivells (1:1 DOS)
-| Nivell | Nom / Mapa DOS | Estat | Mecàniques i notes principals |
-| :--- | :--- | :--- | :--- |
-| **L1** | `magasin` (Centre comercial) | **Completat i estable** | 5 ascensors, cintes transportadores, peixeres, ocells, caixes/globus/paraigües, sales interiors, clipping de reixa de primer pla (`engine/sprite.s`). |
-| **L2** | `ent` (Fàbrica / Magatzem) | **En validació fina** | Premses hidràuliques (`PRESS.BIN`), àcid, trampolins 3 altures (`op 24`), dipòsit d'aigua i desaigüe, rampes diagonals suaus (`op 32..39`), gel (`g_on_ice`), xemeneia amb scroll fins a les banderes, enemics/projectils L2. |
-| **L3** | `prison` (Presó) | **Integrat i jugable** | `L3WORLD.PAK` + `L3C1.PAK` separat (`code_exc_off = 0`), reixes escalables (`type 6`), palanques/comportes, trampilles temporitzades, forats d'1 tile ajupit. Celes d'enemics corregides el 13/11 (el policia ja no alterna amb la rata) i **bazuka op3 implementada** (el presidiari dispara el coet del frame 13 en diagonal, cela 14). Pendent: els movers `type 5`/`23` (op4/op11 = ascensors). |
-| **L4** | `egou` (Clavegueres) | **Primera passada 22/11** | Natació 1:1 DOS (`tt == 11/12`), línia de flotació, comportes automàtiques (`b4=67/68`), 16 cel·les `ENEMI4.BIN` (peix petit decoratiu `class 0`, peix gran agressiu `class 2`, rates, aranya). Primera passada 22/11: 20 sequencies animades (165 spans), cel.les aim/throw corregides, 30 enemics dins el mapa (26 actius; queden 4 peixos pel limit ENEMY_N=26) i check de portes +PH-1 (=29; el +PH trencava el trigger). |
-| **L5** | `ville` (Ciutat / Teulades) | **Integrat** | `L5WORLD.PAK` + `L5C1.PAK`, bastides (`SCAFFOLD`), paleta Mode 0 ajustada. |
-| **L6** | `concert` (Escenari final) | **Integrat** | 2 ascensors d'escenari (`LIFT6.BIN`), spans de focus, seqüència endgame `trigger_func_op40` (ball i retorn al menú). |
+### Xifres clau (build actual)
 
-### 1.1 Rendiment actual (actualitzat 26/11/2026, cpcse, doble buffer estable)
+| Concepte | Valor |
+|---|---|
+| Disc | **174 / 180 blocs de 1 KB** ocupats (6 KB lliures) |
+| Resident `_CODE` | **13.880 B** (`0x0100..0x3738`), **200 B** de marge |
+| Resident `_DATA` | **1.323 B** (`0x3800..0x3D2B`) |
+| Canari / pila | canari a `0x3D80`; **622 B** de pila; watermark L1 **75-83 B** |
+| Banc C6 | codi **8.191 B** (`0x5A00..0x79FF`), dades **511 B** (`0x5800..0x59FE`); 1 B abans del pool |
+| L1 quiet | **23,4 fps** (42,7 ms/frame) |
+| L1 caminant | **14,6 fps** (68,48 ms/frame), abans 13,3 fps |
+| Build incremental | ~7 s amb caché SHA-256 + accelerador ZX0 natiu; rebuild complet més llarg |
 
-**Checkpoint de reinici**: `cd5ff8c`, etiqueta `stable-2026-11-26-hitcheck`.
-Anteriors: `7183cdc` (hit-check ASM), `5bd253f` (`stable-2026-11-26-14fps`) i
-`f33482d` (`checkpoint-2026-11-26-good`).
+### Estat per nivells
 
-Després dels canvis de memòria, broadphase ASM, flip inline i HUD wrap segmentat:
-- L1 quiet en spawn: **23,4 fps** (42,7 ms/frame).
-- L1 caminant per la ruta `cam_x4=0..76`: **14,6 fps** (68,48 ms/frame), abans **13,3 fps** (75,15 ms).
-- Estalvi mitjà mesurat: **6,67 ms/frame**.
-- Microbenchmarks: broadphase sense candidats **0,73 ms**; flip **18,33 → 14,33 ms**; HUD `hc_copy8` fast **4,20 ms**, wrap **8,67 ms** (abans ~16 ms).
-- A/B controlat `MU→MU` (122 frames, `cam_x4=0..76`): checkpoint **13,739 fps** → guard ultra exacte + inline `calc_tile_hl` **13,754 fps**. Dins del soroll: cap regressió, guany ocult pel pacing VSYNC.
-- Guard del jugador validat amb **32.768 inicis reals** simulats i **190/190** proves byte a byte de VRAM/fons.
-- Hit-check d'enemics en ASM (C6): **660/660** casos sintètics i direcció de caixa `cvx±` correcta. A/B repetit **13,750 → 14,553 fps** (72,73 → 68,71 ms).
-
-**Sostre acceptat històric** (test real d'usuari + `g_ticks` 300 Hz, 21/11/2026):
-- **25 fps** (40 ms): quiet / 0-1 enemics sense scroll.
-- **16,7 fps** (60 ms): 1-2 enemics + scroll (cicle de treball 39/43/46 ms).
-- **12,5 fps** (80 ms): clústers de ~5 enemics (acceptat).
-- Els **25 fps en moviment amb enemics+scroll NO són assolibles** amb el doble buffer:
-  caldria baixar els frames de 60 a 40 ms (~20 ms) i els blits són al límit del Z80
-  (59 T/byte). L'única via seria Mode 1 (4 colors, meitat de bytes), un compromís
-  visual; la single-buffer amb sync nova no arriba (F1: 73-83 ms de treball total).
-
-**Guany d'aquesta línia**: HUD split en scroll (18,4 → 5,9-10,3 ms), restore del
-jugador a C7:0x7E80 (marge resident 5 → 42 B), dirty-flag del jugador, música 50 Hz
-ancorada al VSYNC. Experiments negatius documentats: còpia de columna (7,0 vs 5,3 ms),
-dedup de probes (sense canvi al frame), F3 bbox (no cap al paquet L1ENEMI).
-
-**Adreces**: el resident s'ha desplaçat amb les optimitzacions (MU=0x1196,
-VS=0x03C2, sprite_blit=0x03CF). El `obj/bluesb.sym` s'ha de **regenerar del mapa**
-(el vell queda mort); els anchors hardcodejats dels tests han d'usar el sym fresc.
-
-**Mesurament**: `tools/cpcse_dbg.py` + anchors de fase amb `g_ticks` 300 Hz. Entrada
-real: `key Space` (ZRCP) per menús; matriu **`0x3801`** (ha seguit `_DATA` a 0x3800) +
-patch `0x177=C9` per conduir (restaurar `0x177=F3`). Detall i mètode:
-[`docs/CHANGELOG.md`](CHANGELOG.md) (21/11/2026).
-
-- ⚠ Arrencada des de `obj/` buit: veure la recepta de llavors al CHANGELOG (19/11/2026). ⚠ `gen_enemy4_frames.py` NO reprodueix l'ENEMI4.BIN comes (casament de paletes del 12/11 no reflectit al generador): blindat via `mark_fresh`; corregir el generador abans de tornar a buidar `obj/`.
+| Nivell | Nom DOS | Estat | Notes |
+|---|---|---|---|
+| **L1** | `magasin` | **Completat i estable** | Ascensors, cintes, peixeres, ocells, caixes/globus/paraigües, sales, clipping de reixa. |
+| **L2** | `ent` | **En validació fina** | Premses hidràuliques, àcid, trampolins, aigua/dessaignament, rampes `op32..39`, gel, xemeneia, enemics/projectils. |
+| **L3** | `prison` | **Integrat i jugable** | `L3WORLD.PAK` + `L3C1.PAK`, reixes `type 6`, palanques, trampilles, forats d'1 tile ajupit, bazuka `op3`. Projectil del presidiari i instrument de sala corregits. Pendents movers `type 5`/`23`. |
+| **L4** | `egou` | **Primera passada 22/11** | Natació `tt==11/12`, línia de flotació, 20 seqüències animades (165 spans), 16 celes, rates/aranya/peixos. 30 enemics DOS → 26 actius; queden 4 peixos grans pel límit `ENEMY_N=26`. Pendents `op5/op12/op14/op15` i test manual de portes. |
+| **L5** | `ville` | **Integrat** | `L5WORLD.PAK` + `L5C1.PAK`, bastides, paleta Mode 0 ajustada. |
+| **L6** | `concert` | **Integrat** | 2 ascensors d'escenari, spans de focus, endgame `trigger_func_op40`. |
 
 ---
 
-## 2. Regles d'Or de Disseny i Implementació
+## 2. Rendiment actual
 
-1. **Fidelitat 1:1 a DOS (Prohibit inventar mecàniques)**:
-   - Tota física, col·lisió, IA d'enemics, animació i regla de nivell s'ha de contrastar sempre amb el codi font original de DOS a [`tools/blues_dos/bb/`](../tools/blues_dos/bb/) (`level.c`, `objects.c`, `tiles.c`, `game.c`, `staticres.c`) i [`tools/blues_dos/ja/`](../tools/blues_dos/ja/).
-2. **Conversió matemàtica de coordenades DOS ↔ CPC** (`docs/DOS_CPC_COORDINATES.md`, `tools/dos_coord_converter.py`):
-   - A DOS les coordenades són centre horitzontal i base dels peus:
-     `cpc_x = (dos_x - w_dos / 2) / 2 = dos_x / 2 - w_cpc / 2`, `cpc_y = dos_y - h_dos`.
-   - Mai ajustar posicions a ull.
-3. **Pressupost de memòria resident (Bloc 0: `0x0000..0x3FFF`)**:
-   - Estat mesurat actual: `_CODE : 0x0100..0x372C` (**13.868 B**, **212 B** de marge fins a `_DATA`), `_DATA : 0x3800..0x3D33` (**1.323 B**), canari a `0x3D80`, pila útil fins a `SP=0x3FFE`: **622 B**.
-   - Watermark L1 amb scroll+enemics: **75 B** de profunditat màxima; canari intacte.
-   - Tota lògica específica de nivell o no trivial ha d'anar als bancs superiors (`C1`, `C5`, `C6`), **mai** inflar el resident de `main.c`.
-4. **Commutació de bancs de maquinari (`0x7F00`)**:
-   - Per cridar codi bancat que escriu a VRAM s'utilitza **`0xC0`**, mai `0xC1` (`0xC1` mapeja RAM 7 a `0xC000..0xFFFF` i tapa la pantalla).
-   - **`0xC2` i `0xC3` prohibits** (`0xC2` penja la màquina; `0xC3` reinicia).
-   - El codi bancat no pot commutar bancs directament ni rebre paràmetres C normals: fer servir `bc_a..bc_r`.
-5. **MUSBANK, LVLCHS i FDC (Crític)**:
-   - `MUSBANK.BIN` (`C1:0x4000..0x4C00`) allotja `player_akg.bin` (`_akg_init = 0x4009`, `_akg_play = 0x40CE`, `_akg_stop = 0x40BC`). **Mai** escriure-hi taules ni ampliar-ne els blocs AMSDOS reservats.
-   - `LVLCHS` (862 B) resideix a `C1:0x5D00` i es copia a `C1:0x7C00..0x7F5E` en carregar el primer nivell (única zona lliure permanent per sobre de la còpia mestra de `FDC.BIN` a `0x7800..0x7BFF`).
-6. **Límit de paquet `.PAK`**:
-   - Màxim **28 sectors AMSDOS** = 14.336 B en disc (14.208 B de payload). El FDC llegeix a l'scratch `0x8320..0xBBFF` (14.560 B); passar-se desborda l'scratch.
+### 2.1 Mesures controlades (26/11/2026, CPCSyntaxError + ZEsarUX)
 
----
+| Escenari | fps | ms/frame |
+|---|---:|---:|
+| L1 quiet al spawn | **23,4** | 42,7 |
+| L1 caminant, ruta `cam_x4=0..76` | **14,6** | 68,48 |
+| Mateixa ruta abans de les optimitzacions ASM | 13,3 | 75,15 |
 
-## 3. Arquitectura de Memòria (Amstrad CPC 6128 — 128 KB)
+**Estalvi mitjà mesurat: 6,67 ms/frame.**
 
-```
-+---------------------------------------------------------------------------------+
-| BLOC 0 (Resident 0x0000..0x3FFF, sempre mapejat a RAM 0)                         |
-|  - 0x0038..     : Vector ISR IM1 (300 Hz -> tick + 50 Hz _mus_play)             |
-|  - 0x0100..0x359A: _CODE resident (motor genèric, física, vídeo, FDC, blit)      |
-|  - 0x3600..0x3B21: _DATA resident (globals, s_lv, càmera, estat del jugador)    |
-|  - Fins a 0x3FFE : Pila Z80 (canari de pila actiu)                              |
-+---------------------------------------------------------------------------------+
-| FINESTRA BANCADA (0x4000..0x7FFF) commutada via Gate Array 0x7F00               |
-|                                                                                 |
-|  Banc C1 (RAM 1): Àudio compartit + layout variable de nivell                   |
-|    - 0x4000..0x4C00: Player AKG (INTOCABLE)                                     |
-|    - 0x4C01..0x4FE1: HUD blitter ASM (src/hud_bank.c) + _DATA                   |
-|    - 0x5000..      : Cançó + HUD + GAMEOVER + portes + restore + codi excepció  |
-|    - 0x7680..0x76DC: LevelParams v3 (93 B: 77 struct + 16 paleta)               |
-|    - 0x76E0..0x76E1: punter de la taula de restore de tiles (C1) [M1 v7]         |
-|    - 0x7700..      : _DATA del codi d'excepcions (si n'hi ha)                   |
-|    - 0x7800..0x7BFF: Còpia mestra de FDC.BIN (PROHIBIT trepitjar)               |
-|    - 0x7C00..0x7F5E: Taula LVLCHS (sectors dels 6 nivells)                      |
-|                                                                                 |
-|  Banc C4 (RAM 4): Tileset compactat del nivell (o FRONT.BIN al menú)            |
-|  Banc C5 (RAM 5): Món del nivell                                                |
-|    - 0x4000..      : Mapa + sales (rooms_off) + TRIG compacte (5 B/entrada)     |
-|    - Darrere TRIG  : Codi dinàmic de nivell (src/moving_bank.c) + _DATA         |
-|    - 0x7FE8..0x7FFF: Taula de salts fixa BC_* (8 slots × 3 B = 24 B)            |
-|  Banc C6 (RAM 6): Enemics                                                       |
-|    - 0x4000..0x4Axx: blocs ZX0 de cel·les (14-16 usades)                       |
-|    - 0x4B14..0x4BFD: s_spawn (234 B)                                            |
-|    - 0x4C00..0x57FF: cache de 6 cel·les (6 x 512 B) [M1 v7]                     |
-|    - 0x5800..0x59FF: estat de la cache + _DATA d'enemics                       |
-|    - 0x5A00..0x78EC: codi compartit d'enemics (inclou _hud_copy + dispatcher)   |
-|    - 0x78EC..0x79FF: lliure; 0x7A00..0x7FFF: pool de fons (6 x 256 B)          |
-|  Banc C7 (RAM 7): Frames Jake/Elwood + buffers + restore jugador 0x7E80 (75 B)  |
-|    + LUT de hflip a 0x7F00                                                      |
-+---------------------------------------------------------------------------------+
-| VRAM (0x8000..0xFFFF): Doble buffer hardware (pàgina 0: 0xC000 / pàgina 1: 0x8000)
-+---------------------------------------------------------------------------------+
-```
+Microbenchmarks:
+* broadphase ASM sense candidats: **0,73 ms**;
+* flip Mode 0 inline: **18,33 → 14,33 ms**;
+* HUD `hc_copy8` sense wrap: **4,20 ms**; amb wrap: **8,67 ms** (abans ~16 ms).
 
-**M1 v7 (cache d'enemics de 6 slots)**: la taula de restore de tiles del nivell ja no viu a C6; s'incrusta a C1 al forat abans dels frames (o abans dels params als nivells sense mecanismes) i C1:0x76E0 en guarda el punter (fora del bloc LevelParams de 93 B). C6: `s_spawn` a 0x4B14, cache de 6 x 512 B a 0x4C00..0x57FF, dades a 0x5800 i codi a 0x5A00. VILLE mou SCAFFOLD a 0x6B80 i els BG a 0x6E00 per encabir-hi la taula de 638 B sencera.
+A/B controlat de 122 frames (`cam_x4=0..76`): checkpoint **13,739 fps** → guard ultra exacte + inline `calc_tile_hl` **13,754 fps**. Dins del soroll: cap regressió, guany ocult pel pacing VSYNC.
 
-**M1 v8**: `repaint_both_buffers` invalida `s_page_conveyor_phase[0/1]` (+0x80) perque les tiles animades (`s_anim` spans: retols/vinils) es redibuixin a les dues pagines despres d'un repaint (inici de nivell, sala, respawn); sense aixo quedaven amb el tile BASE fins al seguent canvi de fase i els discs/retols parpellejaven o desapareixien.
+Hit-check d'enemics en ASM (C6): **660/660** casos sintètics i direcció de caixa `cvx±` correcta. A/B repetit **13,750 → 14,553 fps** (72,73 → 68,71 ms).
 
-**M1 v9**: **no està present al codi actual**. El commit `35cd846` va eliminar la invalidació de `sync_backbuffer`; les noves columnes/files poden quedar amb el tile BASE fins al següent canvi de fase. Pendient: repintat edge-only, només dels spans que intersecten la franja nova. L'A/B històric va demostrar 0 B vs 42 B a la inserció de la fila 36 (`cam_row` 78→72, `cam_x4=139`, `px=676`).
+### 2.2 Sostre acceptat
 
-### 3.1 `LevelParams` v3 (77 bytes a `C1:0x7680` → `s_lv` resident)
-Definit a `src/level_params.h`, generat per `tools/pack_level.py` i carregat per `level_params_load()`. Camps principals:
-- `room_count` (+2), `room_rows` (+4), `room_row0` (+5)
-- `start_px` (+34), `start_py` (+36), `cam0_x4` (+38), `cam0_row` (+40), `chk_px` (+42), `chk_py` (+44)
-- `map_w` (+52), `map_h` (+53), `map_rows` (+54), `door_count` (+55)
-- `rooms_off` (+56), `doors_off` (+58), `restore_off` (+60), `trig_off` (+69), `code_exc_off` (+71, `0` si no té codi d'excepcions), `hud_off` (+73), `gameover_off` (+75).
-*(SDCC empaqueta l'struct sense alineació; qualsevol canvi requereix actualitzar `src/level_params.h`, `tools/pack_level.py` i `tools/build.py` alhora).*
+* **25 fps** (40 ms): quiet / 0-1 enemics sense scroll.
+* **16,7 fps** (60 ms): 1-2 enemics + scroll (cicle de treball 39/43/46 ms).
+* **12,5 fps** (80 ms): clústers de ~5 enemics.
+
+**25 fps en moviment amb enemics + scroll no són assolibles** amb el doble buffer actual: caldria baixar el frame de 60 a 40 ms (~20 ms) i els blits Mode 0 són al límit del Z80 (59 T/byte). L'única via seria Mode 1 (4 colors, meitat de bytes), un compromís visual. La single-buffer amb sync nova no arriba (F1: 73-83 ms de treball total).
+
+### 2.3 Mètode de mesura
+
+`tools/cpcse_dbg.py` + anchors de fase amb `_g_ticks` a **300 Hz**. Entrada real: `key Space` (ZRCP) per menús; matriu **`0x3801`** (ha seguit `_DATA` a `0x3800`) + patch `0x177=C9` per conduir (restaurar `0x177=F3`). Detall al CHANGELOG (21/11/2026).
+
+**Important**: `obj/bluesb.sym` és un artefacte de sessió i queda obsolet quan es recompila. Cal regenerar-lo del mapa i fer servir els anchors frescos.
 
 ---
 
-## 4. Eines, Compilació i Depuració
+## 3. Regles d'or
+
+1. **Fidelitat 1:1 a DOS (prohibit inventar mecàniques)**: tota física, col·lisió, IA, animació i regla de nivell s'ha de contrastar amb [`tools/blues_dos/bb/`](../tools/blues_dos/bb/) (`level.c`, `objects.c`, `tiles.c`, `game.c`, `staticres.c`) i [`tools/blues_dos/ja/`](../tools/blues_dos/ja/).
+2. **Coordenades DOS → CPC**: `cpc_x = (dos_x - w_dos/2)/2 = dos_x/2 - w_cpc/2`, `cpc_y = dos_y - h_dos`. Mai ajustar a ull. Veure [`docs/DOS_CPC_COORDINATES.md`](DOS_CPC_COORDINATES.md) i `tools/dos_coord_converter.py`.
+3. **Pressupost resident**: `_CODE` fins `0x3738`, `_DATA` a `0x3800`, canari a `0x3D80`, pila fins `SP=0x3FFE`. Tota lògica específica de nivell o no trivial ha d'anar als bancs superiors (`C1`, `C5`, `C6`), **mai** inflar el resident de `main.c`.
+4. **Commutació de bancs (`0x7F00`)**: per cridar codi bancat que escriu a VRAM s'utilitza **`0xC0`**, mai `0xC1` (tapa la pantalla). **`0xC2` i `0xC3` prohibits** (`0xC2` penja; `0xC3` reinicia). El codi bancat no pot commutar bancs directament: fer servir `bc_a..bc_r` i els dispatchers de `engine/enemy_table.s`.
+5. **MUSBANK, LVLCHS i FDC (crític)**:
+   * `MUSBANK.BIN` (`C1:0x4000..0x4C00`) allotja `player_akg.bin` (`_akg_init=0x4009`, `_akg_play=0x40CE`, `_akg_stop=0x40BC`). **Mai** escriure-hi taules ni ampliar-ne els blocs AMSDOS reservats.
+   * `LVLCHS` (**862 B**) resideix a `C1:0x5D00` i es copia a `C1:0x7C00..0x7F5E` en carregar el primer nivell. Pool: `WORLD` 56 B (28 sectors), `ENEMI` 40 B (20 sectors), `C1` 32 B per nivell.
+   * La còpia mestra de `FDC.BIN` viu a `C1:0x7800..0x7BFF`; la zona `0x7C00..0x7FFF` és l'única lliure permanent de RAM 1.
+6. **Límit `.PAK`**: màxim **28 sectors AMSDOS** = 14.336 B en disc (14.208 B de payload). El FDC llegeix a l'scratch `0x8320..0xBBFF` (14.560 B); passar-se desborda l'scratch.
+
+---
+
+## 4. Arquitectura de memòria actual
+
+### 4.1 Bloc 0 (resident, sempre mapejat)
+
+| Rang | Contingut |
+|---|---|
+| `0x0038..` | Vector ISR IM1 (300 Hz; música a 50 Hz) |
+| `0x0100..0x3738` | `_CODE` resident: **13.880 B** |
+| `0x3739..0x37FF` | Marge de codi: **200 B** |
+| `0x3800..0x3D2B` | `_DATA` resident: **1.323 B** |
+| `0x3D80..0x3D8F` | Canari de pila (`0x55AA` ×8) |
+| `0x3D90..0x3FFE` | Pila Z80: **622 B**; watermark L1 **75-83 B** |
+
+Adreces de depuració actuals (resoldre sempre del mapa): `_g_ticks=0x380C`, `_g_vram_base_hi=0x3829`, `_g_vram_start=0x382A`, `_g_lives_count=0x3BDF`, `_s_conveyor_phase=0x3BC1`, `_s_px8=0x3BE9`, `_s_py8=0x3BEB`, `_s_dying_timer=0x3C10`, `_s_lv=0x3C44`.
+
+### 4.2 Bancs commutats a `0x4000..0x7FFF`
+
+| Banc | Layout actual | Funció |
+|---|---|---|
+| **C0 / C1 (MUSBANK)** | AKG `0x4000..0x4C00`; HUD codi `0x4C01..0x4F6A` (873 B), dades `0x4FCB..0x4FFF` (53 B); cançó `0x5000`; tires HUD `0x5658` (L1, varia per nivell); `LVLCHS=0x5D00`; codi de nivell (L1 `0x5FE8`, L2 `0x63A8`, L5 `0x63F0`, L6 `0x6B58`); paràmetres `0x7680`; FDC `0x7800..0x7BFF`; còpia LVLCHS `0x7C00..0x7F5E` | Música, HUD, game over, portes, codi de nivell i carrega FDC. |
+| **C4** | Frontend `0x4000..0x493C` (2.364 B), dades `0x49A0..0x49AF`; després, tileset del nivell descomprimit a `0x4000` | Introducció/selecció/mapa i tileset actiu. |
+| **C5** | Mapa + sales + TRIG + codi. L1: codi `0x6C70..0x7F43` (4.819 B), dades `0x7F48..0x7F8B`, taula de salts `0x7FE8` | Física/triggers de nivell, conveyor, ascensors, excepcions. |
+| **C6** | Blocs ZX0 `0x4040`; `s_spawn=0x4B14` (234 B); cache **6×512 B** a `0x4C00..0x57FF`; dades `0x5800..0x59FE` (511 B); codi `0x5A00..0x79FF` (8.191 B); pool de fons `0x7A00..0x7FFF` (6×256 B) | Enemics, projectils, broadphase, hit-box ASM, flip inline, còpia del HUD. |
+| **C7** | Frames de Jake/Elwood i objectes; restore del jugador a `0x7E80` (128 B) | Sprites del jugador, caixa/globus/paraigües, ascensors, LUT de flip. |
+
+### 4.3 Doble buffer VRAM
+
+* Pàgina A: `0xC000..0xFFFF` (CRTC MA `0x3000`).
+* Pàgina B: `0x8000..0xBFFF` (CRTC MA `0x2000`).
+* Anell de **2 KB** per scanline (`MA & 0x03FF`), 40 caràcters × 2 B = 80 B per scanline; les scanlines d'una fila de caràcters estan a passos de `0x800`.
+* El camp visible són 20 files de nivell + 2 de HUD; R6=22. El scroll és per maquinari (R12/R13) i només es repinten les columnes/files que entren.
+
+---
+
+## 5. Pipeline de frame
+
+1. **ISR IM1 a 300 Hz**: incrementa `_g_ticks`; cada 6 ticks crida `_mus_play` (50 Hz), amb HOLD durant el FDC.
+2. **Pacing VSYNC**: el bucle espera el proper VBL; el ritme real dependeix del cost del frame (23,4 fps quiet, 14,6 fps caminant).
+3. **Entrada i física**: subpíxels 1:1 DOS, gravetat, col·lisions de terra/sostre/parets, aigua/gel/rampes, caixes i objectes.
+4. **Càmera i scroll**: `sync_backbuffer` repinta les columnes/files noves; `moving_draw_conveyor_tiles` i `world_flush_repaints` actualitzen tiles animats i canvis del mapa.
+5. **HUD**: `hud_render` compara una signatura de 16 B per pàgina. Si només ha canviat `g_vram_start`, crida la còpia ràpida del HUD al banc C6 (slot 6, `_bc_b=0xA5`): buffer lineal de 80 B + LDIR segmentat per al wrap. Si canvia el contingut, fa el rebuild complet.
+6. **Sprites i enemics**: el jugador es dibuixa a la pàgina oculta; els enemics fan broadphase ASM (26 candidats), llista compacta, flip Mode 0 inline i hit-box ASM. El pool de fons de C6 restaura els rectangles en ordre LIFO.
+7. **Flip**: es commuta la pàgina visible i es reinicia el cicle.
+
+### Hit-box ASM (C6)
+
+`en2_hit_box` preserva exactament el filtre C: `dead`, peix decoratiu `kind 8`, X unsigned (`dx < xw`), Y signed i alçades per tipus. Els paràmetres van a scratch de CODE per no ampliar els 511 B de `_DATA` ni tocar `bc_*` (`bc_c` és la velocitat de la caixa).
+
+**Correcció 27/11**: el filtre X tenia la comparació invertida (`jr nc` després de `cp l` amb `xw` a A) i provocava que Jake morís sense col·lisió real. Ara es compara `dx < xw` i es descarta `dx >= xw` (commit `7183cdc`). Validat: 15 s quiet + 10 s caminant sense mort; col·lisió real → vida 3→2.
+
+---
+
+## 6. Disc i carrega
+
+El DSK conté **23 fitxers** i ocupa **174 de 180 blocs de 1 KB**:
+
+* `BLUESB.BIN`, `GAME.BIN`, `FDC.BIN`, `FRONT.BIN`.
+* `FSPLASH.ZX0`, `MUSBANK.BIN`, `FSELECT.ZX0`, `FMAP.ZX0`.
+* `JAKE.ZX0`, `ELWOOD.ZX0`.
+* Per nivell: `LnWORLD.PAK`, `LnENEMI.ZX0`; `L3C1.PAK`, `L5C1.PAK` separats.
+
+Carrega raw FDC directa per sectors, sense AMSDOS al runtime. Els paquets es comprimeixen amb ZX0 i es verifiquen amb CRC abans de descomprimir. `LVLCHS` és la taula mestra de sectors per nivell.
+
+---
+
+## 7. Build i verificació
 
 ```powershell
-# 1. Regenerar paquets d'un nivell (tileset, mapa, sales, TRIG, restore, params)
-py -3 tools/pack_level.py 0                       # L1 (magasin)
-py -3 tools/pack_level.py 1 --outdir obj/lvl1     # L2 (ent)
-py -3 tools/pack_level.py 2 --outdir obj/lvl2     # L3 (prison)
-py -3 tools/pack_level.py 3 --outdir obj/lvl3     # L4 (egou)
-
-# 2. Compilar el joc complet i generar bluesb.dsk
-py -3 tools/build.py                              # Build incremental (~7 s)
-py -3 tools/build.py -f                           # Rebuild complet (recomprimeix ZX0)
-
-# 3. Validació automàtica
-py -3 tools/smoke_test.py --dsk-only              # Catàleg + CRCs del DSK
-py -3 tools/smoke_test.py --boot-only             # Arrencada real a ZEsarUX
-py -3 tools/build.py --check                      # Build + validació DSK
-py -3 tools/build.py --check-boot                 # Build + DSK + arrencada
+py -3 tools/build.py                 # Build incremental (multipass)
+py -3 tools/build.py -f              # Rebuild complet
+py -3 tools/smoke_test.py --dsk-only # Catàleg + CRCs del DSK
+py -3 tools/smoke_test.py --boot-only# Arrencada real a ZEsarUX
+py -3 tools/build.py --check         # Build + validació DSK
+py -3 tools/build.py --check-boot    # Build + DSK + arrencada
 ```
 
-- **Dreceres de test al menú (`src/main.c`)**: mantenir **`1`..`6`** en prémer `SPACE` al menú salta directament a `L1..L6`.
-- **Depuració en viu amb ZEsarUX (ZRCP port 10000)**: consulta [`docs/ZESARUX_ZRCP.md`](ZESARUX_ZRCP.md) (mode gràfic i mode silenciós `--vo null --ao null --noconsole`, lectura de memòria en decimal `%d`, resolució de símbols amb `obj/bluesb.map`).
+La caché és per **hash de contingut**: fins i tot un canvi de comentari invalida
+la recompilació. El ~7 s s'aplica a builds sense canvis de fonts; un canvi de
+codi/comentaris pot trigar diversos minuts.
 
-- **Auditoria de cel·les d'enemics** (`py -3 tools/check_enemy_cells.py`): identifica cada cel·la d'`ENEMI<n>.BIN` amb el frame DOS que li correspon (`staticres.c` → `animframes_059d`) i comprova que la taula de spawns (`tools/gen_enemy_spawn.py`) apunta a les cel·les correctes. **Executa'l després de tocar `gen_enemy_spawn.py` o `gen_enemy*_frames.py`**: ha detectat el bug de L3 (13/11/2026) en què el policia alternava el seu fotograma amb el de la rata i la rata sortia dibuixada com un projectil.
-
-### 4.1 Gràfics Editats i Unificació de Paletes (Mode 0, 16 Pens)
-- **Flux d'edició i reintegració** ([`graphics_edit/README.md`](../graphics_edit/README.md)):
-  - Edita els PNGs i `palette.json` dins `graphics_edit/` (`level*/tileset.png`, `enemies.png`, `player_jake/jake.png`, `player_elwood/elwood.png`, `screen_splash/`, `screen_map/`).
-  - Per sincronitzar des del joc cap a `graphics_edit/`: `py -3 tools/graphics_tool.py export`
-  - Per reimportar els teus canvis als binaris (`TILESET*.BIN`, `ENEMI*.BIN`, `PFRAMES.BIN`, etc.) i generar el disc: `py -3 tools/graphics_tool.py import` (i `py -3 tools/build.py --check` per validar el `.dsk`).
-- **Unificació de paletes per no malgastar pens**:
-  - En Mode 0 els **16 pens (0..15)** són compartits simultàniament per **jugador + HUD + tileset + enemics**.
-  - **Slots reservats per Jake/Elwood i HUD**: Pen `0` (`0x4B` blanc), Pen `1` (`0x47` pell), Pen `4` (`0x44` blau marí), Pen `11` (`0x54` negre). Són els **contracte d'identitat**: el jugador i el HUD es dibuixen amb la paleta del nivell, així que aquests 4 pens han de tenir el mateix color als 6 nivells.
-  - **Pens reals que fa servir cada asset** (mesurat 12/11/2026, `tools/palette_audit.py`): Jake `0,1,4,5,11,12` · Elwood `0,1,4,5,10,11,13` · HUD `0,1,2,4,7,11,12,13` · enemics `0,1,4,9,10,11,12,13`.
-  - **Com funciona `import` amb les paletes** (`tools/graphics_tool.py:504-826`): parteix de `DEFAULT_PALETTES` (còpia a `graphics_tool.py:153`), hi superposa `palette.json` de cada nivell (`ga_code`/`hw_code`/`rgb` més proper) i, si el resultat difereix, reescriu `LEVEL_PALETTES` a `tools/pack_level.py` i repacka els 6 nivells. **`palette.json` mana sobre `pack_level.py`**.
-  - **Com funciona la quantització (el punt clau)**: `import` converteix cada píxel del PNG al **pen més proper de la paleta**. Per tant (a) un color que no existeix a la paleta **es canvia de color en silenci**, i (b) la **paleta és la font de veritat dels colors**, no el PNG. Abans d'editar un PNG amb un color nou, cal afegir un pen nou a la paleta.
-  - **`palette.json` del jugador NO és la paleta de runtime**: `player_jake/palette.json` i `player_elwood/palette.json` són només el mapa d'importació RGB→pen. La paleta que es veu al joc és `LEVEL_PALETTES[nivell]` → `s_lv.palette` → `palette_table` (`src/main.c:836`).
-  - **Particularitats / perills coneguts**:
-    1. Cal mantenir sincronitzats `DEFAULT_PALETTES`, `LEVEL_PALETTES` i els `palette.json` (estat verificat 12/11: tots tres coincideixen). `import` **no llegeix** `LEVEL_PALETTES`: compara `palette.json` amb `DEFAULT_PALETTES` i només reescriu si difereixen.
-    2. ~~Bug del `re.sub` que corrompia `pack_level.py`~~ **Corregit 12/11/2026**: ara el bloc `LEVEL_PALETTES` es reescriu fins a la línia `]` i es conserven els comentaris `# L1..L6` (simulat sobre el fitxer real: sintaxi vàlida, mateix nombre de línies).
-    3. Mides obligatòries: `tileset.png` 128×256, `enemies.png` 64×128, pantalles 160×200, jugadors 96×150 (si no, `assert`).
-    4. Si existeix `edit/tileset_edit.png` o `edit/enemies_cpc.png`/`enemies_edit.png`, **sobreescriu** `tileset.png`/`enemies.png` abans d'importar. **Aquestes sobrescriptures són el master real**: `edit/tileset_edit.png` de L4/L6 és l'art editat que encara no era als binaris (12/11/2026).
-    5. Enemics i jugadors usen alfa (`<128` = transparent, màscara); tileset i pantalles no.
-    6. Un canvi de paleta força repacking dels 6 nivells; un canvi de personatge crida `build_level_bundles`; sempre acaba amb `build.main()`.
-  - **Regla d'auditoria creuada**: no crear pens nous sense revisar els ja existents entre tileset i enemics; s'unifiquen colors equivalents i s'eliminen duplicats o slots morts per aprofitar tots els 16 pens (taula `LEVEL_PALETTES[0..5]` a `tools/pack_level.py` sincronitzada amb `graphics_edit/level*/palette.json`).
-
-### 4.2 Eines de paletes (auditoria i ajust)
+### Regenerar paquets d'un nivell
 
 ```powershell
-py -3 tools/palette_audit.py            # sincronia, pens per asset, duplicats, coherencia PNG<->binari
-py -3 tools/palette_fit.py --preview    # paleta proposada ajustada als colors reals de l'art + previews
-py -3 tools/palette_fit.py --apply      # escriu pack_level.py + graphics_tool.py + palette.json
-py -3 tools/refresh_enemy_png.py 1 3 --edit   # reexporta els PNG d'enemics des dels binaris vigents
-py -3 tools/reimport_level.py 3         # reimporta UN nivell (mateixa logica que graphics_tool import) i reconstrueix
-py -3 tools/verify_palettes.py          # ZEsarUX: paleta a la VRAM + contracte de pens dels 6 nivells
+py -3 tools/pack_level.py 0
+py -3 tools/pack_level.py 1 --outdir obj/lvl1
+py -3 tools/pack_level.py 2 --outdir obj/lvl2
+py -3 tools/pack_level.py 3 --outdir obj/lvl3
 ```
 
-- **`palette_audit.py`**: detecta errors de sincronia entre les tres fonts de paleta, quins pens fa servir cada asset, colors duplicats, pens morts, **violacions del contracte de pens** i **PNG master desincronitzats amb el binaire**.
-- **`palette_fit.py`**: construeix una paleta que (1) fixa el contracte `0,1,4,11`, (2) conserva el color de tot pen que l'art fa servir, (3) dona pen a tot color de l'art que abans no en tenia i (4) deixa els 16 pens amb colors **inhibits**.
-- **`refresh_enemy_png.py`**: reexporta `enemies.png` des del binaire (i l'override `edit/`), perquè `import` no regressi l'art DOS 1:1.
-- **`reimport_level.py`**: reimporta i repacka només els nivells indicats (iteracions ràpides sense reimportar els 6).
-- **`verify_palettes.py`**: arrenca un ZEsarUX per nivell, llegeix `palette_table` de la VRAM i comprova que és idèntica a `LEVEL_PALETTES` i que els pens del contracte es compleixen.
-- Detall complet del diagnòstic i de les correccions: [`docs/AUDITORIA_PALETES.md`](AUDITORIA_PALETES.md).
+### Eines de depuració
+
+* **ZEsarUX + ZRCP** (port 10000): `tools/zrcp.py`, `docs/ZESARUX_ZRCP.md`. Les adreces de `read-memory`/`write-memory` s'envien en **decimal** (`%d`), no en hex.
+* **CPCSyntaxError** (`tools/CPCSyntaxError-win64-v0.17.0/`, integrat via `tools/cpcse_dbg.py`): proves byte a byte de VRAM/fons, breakpoints i benchmarks deterministes.
+* **Auditoria de celes**: `py -3 tools/check_enemy_cells.py` després de tocar `gen_enemy_spawn.py` o `gen_enemy*_frames.py`.
+
+### Flux de QA amb CPCSyntaxError
+
+Per validar la fidelitat 1:1 sense compilar per cada error, es segueix el flux
+de [`docs/QA_CPCSE.md`](QA_CPCSE.md): l'usuari juga, l'assistent reprodueïx i
+captura evidència amb `py -3 tools/qa_capture.py <ID>`, i els canvis s'agrupen
+per lots. Només els blockers (crash, corrupció persistent, nivell impossible) es
+corregeixen immediatament.
+
+### Llavors per a `obj/` buit
+
+`build.py` genera placeholders per a `disk_tables.h`, `crt_addrs.h`, `starter_tables.h`, `enemy_ext.s` i `bank_equ.s`. Recepta al CHANGELOG (19/11/2026).
+
+**Atenció**: `gen_enemy4_frames.py` **no** reprodueix l'`ENEMI4.BIN` original (casament de paletes del 12/11 no reflectit al generador). Està blindat via `mark_fresh`; cal corregir el generador abans de buidar `obj/`.
 
 ---
 
-## 5. Documentació de Suport
+## 8. Gràfics i paletes
+
+Veure [`graphics_edit/README.md`](../graphics_edit/README.md) i [`docs/AUDITORIA_PALETES.md`](AUDITORIA_PALETES.md).
+
+* Mode 0: 16 pens compartits simultàniament per jugador + HUD + tileset + enemics.
+* Contracte d'identitat: pen `0` blanc, `1` pell, `4` blau marí, `11` negre, idèntics als 6 nivells.
+* `palette.json` mana sobre `pack_level.py` en fer `import`; el PNG és l'art, però la paleta runtime és `LEVEL_PALETTES[nivell]` / `s_lv.palette`.
+* `graphics_tool.py import` requantitza els PNG i pot repackar els 6 nivells; després cal `build.py --check`.
+
+---
+
+## 9. Pendents i límits coneguts
+
+1. **L4**: 4 peixos grans fora per `ENEMY_N=26`; comportaments `op5/op12/op14/op15`; test manual de portes/tuberies.
+2. **L3**: movers `type 5`/`23` (`op4/op11` = ascensors).
+3. **M1 v9 (repintat edge-only)**: no és al codi actual; seria la següent millora grossa de rendiment.
+4. **Disc**: només queden ~6 KB lliures; qualsevol ampliació ha de compensar-se amb compressió o reorganització.
+5. **Cache C6**: 6 slots; amb més de 6 celes simultànies hi ha thrash i es torna a descomprimir/girar.
+6. **Mode 0**: el límit és el blit (59 T/byte). Per a 25 fps amb enemics + scroll caldria Mode 1 o una arquitectura diferent.
+7. **C6 sense marge**: el codi acaba a `0x79FF` i el pool comença a `0x7A00`; qualsevol ampliacació requereix optimització o reallotjament.
+7. **Documents històrics**: `ESTAT_L3_C1_C3.md`, `HANDOFF_SESSIO_42.md`, `BOOT_FAILURE_2026-10.md`, etc. són arxiu; la font de veritat és aquest document, `tools/build.py`, `obj/*.map` i el codi font.
+
+---
+
+## 10. Documents de suport
 
 | Document | Contingut |
-| :--- | :--- |
-| [`docs/CHANGELOG.md`](CHANGELOG.md) | Registre cronològic de canvis i sessions anteriors. |
-| [`docs/AUDITORIA_PALETES.md`](AUDITORIA_PALETES.md) | Diagnòstic i ajust de les paletes Mode 0 dels 6 nivells (contracte de pens, colors duplicats, coherència PNG↔binari). |
-| [`docs/ZESARUX_ZRCP.md`](ZESARUX_ZRCP.md) | Manual de connexió i depuració remota amb ZEsarUX (ZRCP). |
-| [`docs/DOS_CPC_COORDINATES.md`](DOS_CPC_COORDINATES.md) | Fórmules oficials de conversió de coordenades DOS ↔ CPC. |
-| [`docs/LEVEL_PACKAGE.md`](LEVEL_PACKAGE.md) | Format binari dels paquets `.PAK` i `.ZX0`. |
-| [`docs/OPTIMITZACIO_BUILD.md`](OPTIMITZACIO_BUILD.md) | Arquitectura del build ràpid (C# ZX0, SHA-256 cache, CHS). |
-| [`docs/INVENTARI_NIVELLS.md`](INVENTARI_NIVELLS.md) | Mides i recursos dels 6 nivells originals. |
-| [`docs/AUDITORIA_PALETES.md`](AUDITORIA_PALETES.md) | Diagnòstic i ajust de les paletes Mode 0 (contracte de pens, colors duplicats, coherència PNG↔binari). |
-| [`docs/PLA_NIVELLS_UNIVERSAL.md`](PLA_NIVELLS_UNIVERSAL.md) | Disseny de l'arquitectura multi-nivell universal. |
-| [`docs/PERF_REPORT_L1L2.md`](PERF_REPORT_L1L2.md) | Mesures i anàlisi de rendiment / FPS del motor. |
-| [`tools/blues_dos/`](../tools/blues_dos/) | Codi font DOS original de referència absoluta. |
-
-*(Nota: documents antics com `ESTAT_L3_C1_C3.md` o `HANDOFF_SESSIO_42.md` són arxius històrics; la font de veritat actual és aquest document, `tools/build.py`, `obj/C1LAY<n>.BIN` i `obj/bluesb.map`).*
+|---|---|
+| [`docs/CHANGELOG.md`](CHANGELOG.md) | Registre cronològic de canvis i sessions |
+| [`docs/PERF_REPORT_L1L2.md`](PERF_REPORT_L1L2.md) | Mesures i anàlisi de rendiment |
+| [`docs/ARQUITECTURA_25FPS.md`](ARQUITECTURA_25FPS.md) | Disseny del pacing i doble buffer |
+| [`docs/LEVEL_PACKAGE.md`](LEVEL_PACKAGE.md) | Format binari dels paquets `.PAK` / `.ZX0` |
+| [`docs/OPTIMITZACIO_BUILD.md`](OPTIMITZACIO_BUILD.md) | Arquitectura del build ràpid |
+| [`docs/PLA_NIVELLS_UNIVERSAL.md`](PLA_NIVELLS_UNIVERSAL.md) | Arquitectura multi-nivell |
+| [`docs/DOS_CPC_COORDINATES.md`](DOS_CPC_COORDINATES.md) | Coordenades DOS ↔ CPC |
+| [`docs/ZESARUX_ZRCP.md`](ZESARUX_ZRCP.md) | Depuració remota |
+| [`docs/INFORME_GOAL_HUD_SCROLL.md`](INFORME_GOAL_HUD_SCROLL.md) | Historial del bug del HUD en scroll |
+| [`docs/INFORME_GOAL_OPTIMITZACIO_L1L2.md`](INFORME_GOAL_OPTIMITZACIO_L1L2.md) | Historial de la primera optimització L1/L2 |

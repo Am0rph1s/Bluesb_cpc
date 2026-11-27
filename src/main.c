@@ -4,7 +4,8 @@
 //   - video_init(): RMR Mode 0 + CRTC + paleta (protocol GA correcte)
 //   - Scroll CRTC en ring de 16 KB, amb passos horitzontals de 4 px i render
 //     incremental del caràcter/fila que entra.
-//   - Doble buffer per maquinari (0xC000 / 0x8000) a 25 Hz sense flicker.
+//   - Doble buffer per maquinari (0xC000 / 0x8000) sense flicker, amb
+//     pacing VBL (objectiu 25 Hz; 14-23 fps segons la carrega real).
 //   - Totes les dades específiques del nivell, ascensors, spans animats
 //     (cintes + peixeres), efectes de tiles i reixes de primer pla viuen
 //     al paquet del Banc 5 (src/moving_bank.c + src/level_pkg.h).
@@ -1385,6 +1386,13 @@ void main(void) {
                     s_dying_timer = 64; // 1:1 DOS death dance (~1.3s a 50Hz)
                     s_dazed_timer = 0;
                     s_invuln_timer = 255;
+                    // ALL-001: en morir deixa anar l'escala/ascensor. Si
+                    // conservem s_climb_prev, moving_bank_update retorna en
+                    // mort i player_physics_step continua amb mode climbing,
+                    // deixant Jake congelat a l'aire.
+                    s_climb_prev = 0;
+                    s_on_ground = 0;
+                    s_ground_elevator = -1;
                 } else {
                     if (s_climb_prev != 2) {
                         s_dazed_timer = 20;  // 1:1 DOS special_anim = 18 (estrelletes al cap)

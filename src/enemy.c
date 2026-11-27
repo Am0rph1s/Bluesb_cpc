@@ -58,7 +58,7 @@ typedef struct {
 typedef struct {
     i16 x;
     i16 y8;
-    i8 dir;         // REUTILITZAT: offset horitzontal dins la fila (0 o 4)
+    i8 dir;         // REUTILITZAT: amplada del projectil en px (8 o 16)
     i16 vx;
     i16 vy;
     u8 kind;        // 0=inactiu, 4=bala, 9=plat, 10=ou, 26=coet L3, 27=bola L3
@@ -66,6 +66,7 @@ typedef struct {
     u8 row_offset;  // a la cela (bala=13, plat=19, ou=0)
     u8 cell;        // cela del projectil (13 = ou/bala/plat, 14 = coet, 15 = bola)
     u8 cooldown;
+    u8 src_off;     // byte d'origen dins la fila (4 per 8 px, 0 per la bola)
     u8 drawn_byte_count[2];
     u8 drawn_row_count[2];
     u16 drawn_dst[2];
@@ -75,6 +76,8 @@ typedef struct {
 // omple l'spawn a runtime.
 Enemy s_enemies[ENEMY_N];
 Projectile s_proj;
+// 8 bytes Mode 0 per fila x 7 files = 56 B per pagina. La bola de L3 fa
+// 16 px d'amplada, pero en Mode 0 segueix sent exactament 8 bytes per fila.
 static u8 s_proj_bg[2][56];
 
 // M1 v6: 1 si un enemic trepitja la caixa 16x30 del Jake. L'omple en2_update
@@ -229,6 +232,8 @@ void en2_init(void) {
     s_proj.kind = 0;
     s_proj.cooldown = 0;
     s_proj.cell = 13;
+    s_proj.dir = 8;
+    s_proj.src_off = 4;
     
     s_proj.drawn_row_count[0] = 0;
     s_proj.drawn_row_count[1] = 0;
@@ -367,6 +372,8 @@ void en2_update(void) {
             if (e->shoot_timer == (SHOOT_CYCLE_FRAMES - (AIM_FRAMES / 2))) {
                 if (!s_proj.kind && !s_proj.cooldown) {
                     s_proj.cell = (sp->kind == 26) ? 14 : ((sp->throw_cell == 10) ? 15 : 13);
+                    s_proj.dir = 8;
+                    s_proj.src_off = 4;
                     if (sp->kind == 26) {
                         // 1:1 DOS object_func_op3 + do_level_update_projectile:
                         // grab_type 5 -> coet de la bazuka (frame SQV 25).
@@ -378,9 +385,13 @@ void en2_update(void) {
                         // 1:1 DOS object_func_op10: grab_type 12 -> bola amb
                         // cadena (frame SQV 22), arran de terra.
                         s_proj.kind = 27;
+                        s_proj.dir = 16;
+                        s_proj.src_off = 0;
                         s_proj.ht = 7;
                         s_proj.row_offset = 13;
-                        s_proj.y8 = (i16)((g_en_y + 25) << 3);
+                        // DOS grab_type 12: centre = enemic +/-16 i base = peus-3.
+                        // El frame te 7 px d'altura: top CPC = g_en_y + 22.
+                        s_proj.y8 = (i16)((g_en_y + 22) << 3);
                     } else if (sp->kind == 4) {
                         s_proj.kind = 4;
                         s_proj.ht = 6;
@@ -411,9 +422,14 @@ void en2_update(void) {
                         s_proj.row_offset = 19;
                         s_proj.y8 = (i16)((g_en_y + 8) << 3);
                     }
-                    s_proj.x = (i16)(e->x + ((e->dir > 0) ? 16 : 0));
+                    // Per a la bola, el centre DOS passa de centre enemic a
+                    // centre +/-16; convertint centre->vora CPC dona +/-8.
+                    s_proj.x = (i16)(e->x + ((e->dir > 0) ?
+                                 ((s_proj.kind == 27) ? 8 : 16) :
+                                 ((s_proj.kind == 27) ? -8 : 0)));
                     {
-                        i16 pv = (sp->kind == 27) ? 32 : 64;
+                        // 1:1 DOS level.c:1399-1403, grab_type 12: 32.
+                        i16 pv = (s_proj.kind == 27) ? 32 : 64;
                         s_proj.vx = (e->dir > 0) ? pv : (i16)-pv;
                     }
                     s_proj.vy = 0;
@@ -504,6 +520,8 @@ void en2_update(void) {
                     i16 diff = g_en_jake_x - e->x;
                     if (diff > -16 && diff < 16) {
                         s_proj.kind = 10;
+                        s_proj.dir = 8;
+                        s_proj.src_off = 4;
                         s_proj.ht = 13;
                         s_proj.row_offset = 0;
                         s_proj.x = (i16)(e->x + 4);
@@ -589,6 +607,46 @@ void en2_restore(void) {
     }
 }
 
+static void en2_draw_projectile(u8 page) {
+    // La bola del presidiari (kind 27) es el frame SQV 22 complet:
+    // 32 px DOS -> 16 px Mode 0. La resta de projectils fan 8 px.
+    u8 proj_w = (u8)s_proj.dir;
+    u8 flip = (u8)(s_proj.vx < 0);
+    // El coet de 8 px viu a la meitat dreta de la cela. Quan es gira, el
+    // contingut passa a la meitat esquerra i cal llegir des del byte 0.
+    u8 src_off = (flip && proj_w == 8) ? 0 : s_proj.src_off;
+    g_en_clip_x0 = s_proj.x > g_en_view_x ? s_proj.x : g_en_view_x;
+    g_en_clip_x1 = s_proj.x + proj_w < g_en_view_x + 160 ? (i16)(s_proj.x + proj_w) : (i16)(g_en_view_x + 160);
+    g_en_y = (i16)(s_proj.y8 >> 3);
+    g_en_clip_y0 = g_en_y > g_en_view_y ? g_en_y : g_en_view_y;
+    g_en_clip_y1 = g_en_y + s_proj.ht < g_en_view_y + 160 ? (i16)(g_en_y + s_proj.ht) : (i16)(g_en_view_y + 160);
+    if (g_en_clip_x0 < g_en_clip_x1 && g_en_clip_y0 < g_en_clip_y1) {
+        g_en_start_byte = (u8)((g_en_clip_x0 - s_proj.x) >> 1);
+        g_en_byte_count = (u8)((g_en_clip_x1 - g_en_clip_x0) >> 1);
+        g_en_start_row = (u8)(g_en_clip_y0 - g_en_y);
+        g_en_row_count = (u8)(g_en_clip_y1 - g_en_clip_y0);
+        if (g_en_byte_count && g_en_row_count) {
+            // Projectils de 8 px: byte 4 de la cela (px 8..15).
+            // Bola de 16 px: byte 0, sense offset.
+            const u8* frame = en2_cell(s_proj.cell, flip)
+                + (((u16)s_proj.row_offset + g_en_start_row) << 4)
+                + src_off + (g_en_start_byte << 1);
+
+            g_moving_dst = (u16)ring_address(page, g_en_clip_x0, g_en_clip_y0);
+            s_proj.drawn_dst[page] = g_moving_dst;
+            g_moving_background = (u16)s_proj_bg[page];
+            g_moving_sprite = (u16)frame;
+            g_moving_span = g_en_byte_count;
+            g_moving_rows = g_en_row_count;
+            g_moving_spr_skip = (u8)(16 - (g_en_byte_count << 1));
+            moving_blit_box();
+
+            s_proj.drawn_byte_count[page] = g_en_byte_count;
+            s_proj.drawn_row_count[page] = g_en_row_count;
+        }
+    }
+}
+
 void en2_draw(void) {
     u8 page = (u8)bc_a;
     u8 i, n, idx;
@@ -649,37 +707,8 @@ void en2_draw(void) {
     }
 
     // 2. Dibuixa projectil si esta actiu:
-    if (s_proj.kind && !s_proj.drawn_row_count[page]) {
-        g_en_clip_x0 = s_proj.x > g_en_view_x ? s_proj.x : g_en_view_x;
-        g_en_clip_x1 = s_proj.x + 8 < g_en_view_x + 160 ? (i16)(s_proj.x + 8) : (i16)(g_en_view_x + 160);
-        g_en_y = (i16)(s_proj.y8 >> 3);
-        g_en_clip_y0 = g_en_y > g_en_view_y ? g_en_y : g_en_view_y;
-        g_en_clip_y1 = g_en_y + s_proj.ht < g_en_view_y + 160 ? (i16)(g_en_y + s_proj.ht) : (i16)(g_en_view_y + 160);
-        if (g_en_clip_x0 < g_en_clip_x1 && g_en_clip_y0 < g_en_clip_y1) {
-            g_en_start_byte = (u8)((g_en_clip_x0 - s_proj.x) >> 1);
-            g_en_byte_count = (u8)((g_en_clip_x1 - g_en_clip_x0) >> 1);
-            g_en_start_row = (u8)(g_en_clip_y0 - g_en_y);
-            g_en_row_count = (u8)(g_en_clip_y1 - g_en_clip_y0);
-            if (g_en_byte_count && g_en_row_count) {
-                // Cela 13: base + offset files projectil + 4 (centrat horitzontal 8 px Mode 0)
-                const u8* frame = en2_cell(s_proj.cell, (u8)(s_proj.vx < 0))
-                    + (((u16)s_proj.row_offset + g_en_start_row) << 4)
-                    + 4 + (g_en_start_byte << 1);
-
-                g_moving_dst = (u16)ring_address(page, g_en_clip_x0, g_en_clip_y0);
-                s_proj.drawn_dst[page] = g_moving_dst;
-                g_moving_background = (u16)s_proj_bg[page];
-                g_moving_sprite = (u16)frame;
-                g_moving_span = g_en_byte_count;
-                g_moving_rows = g_en_row_count;
-                g_moving_spr_skip = (u8)(16 - (g_en_byte_count << 1));
-                moving_blit_box();
-
-                s_proj.drawn_byte_count[page] = g_en_byte_count;
-                s_proj.drawn_row_count[page] = g_en_row_count;
-            }
-        }
-    }
+    if (s_proj.kind && !s_proj.drawn_row_count[page])
+        en2_draw_projectile(page);
 }
 
 // Parametres propis del hit-check: no poden clavar bc_* perque
@@ -699,14 +728,23 @@ static i8 en2_hit_box(i16 xmin, u8 xw, i16 ymin, i16 ymax, u8 use_he) {
 void en2_check_player_hit(void) {
     bc_r = 0;
 
-    // 1. Projectil (bala, plat, ou):
+    // 1. Projectil (bala, plat, ou, coet, bola):
     if (s_proj.kind) {
-        if ((u16)(s_proj.x - (i16)bc_a + 8) < 24) {
+        u8 proj_w = (u8)s_proj.dir;
+        u8 is_ball = (s_proj.kind == 27);
+        // La bola te caixa DOS 24x20 (tipus 23), independent del frame 32x7.
+        // En CPC el centre es x+8 i el cap grafic es 13 px per sobre del cap
+        // de la caixa de colisio.
+        u8 x_hit = is_ball
+            ? (u8)((u16)(s_proj.x - (i16)bc_a + 20) < 40)
+            : (u8)((u16)(s_proj.x - (i16)bc_a + proj_w) < (u8)(proj_w + 16));
+        if (x_hit) {
             i16 proj_y = (i16)(s_proj.y8 >> 3);
             i16 jake_top = (u8)bc_c ? (i16)((i16)bc_b + 18) : (i16)((i16)bc_b + 4);
             i16 jake_bottom = (i16)((i16)bc_b + 32);
-            i16 proj_bottom = (i16)(proj_y + s_proj.ht);
-            if (proj_bottom > jake_top && proj_y < jake_bottom) {
+            i16 proj_top = (i16)(proj_y - (is_ball ? 13 : 0));
+            i16 proj_bottom = (i16)(proj_y + (is_ball ? 13 : s_proj.ht));
+            if (proj_bottom > jake_top && proj_top < jake_bottom) {
                 s_proj.kind = 0;
                 bc_r = 1;
                 return;

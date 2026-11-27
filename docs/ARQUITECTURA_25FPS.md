@@ -1,3 +1,5 @@
+> **Document històric (21/11/2026).** El pacing real és VBL i les xifres vigents són **23,4 fps quiet / 14,6 fps caminant**; consulta [`docs/HANDOFF.md`](HANDOFF.md).
+
 # Arquitectura per als 25 fps en moviment — exploració de l'opció (b)
 
 > **Branca segura**: `fix-c1-l3-unlock` @ `df23378` (HUD split, C7 restore, marge resident 42 B).

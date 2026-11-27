@@ -1,3 +1,5 @@
+> **Mesures històriques (30/10/2026 i actualitzacions anteriors).** Per a l'estat actual (26-27/11/2026) consulta [`docs/HANDOFF.md`](HANDOFF.md) i [`docs/CHANGELOG.md`](CHANGELOG.md).
+
 # Informe de captura de FPS — L1 i L2
 
 Data: 30/10/2026

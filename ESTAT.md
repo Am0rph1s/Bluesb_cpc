@@ -1,3 +1,5 @@
+> **Document històric d'estat.** Per a l'estat actual consulta [`docs/HANDOFF.md`](docs/HANDOFF.md).
+
 # ESTAT DEL PROJECTE — The Blues Brothers (CPC, català)
 
 Última actualització: 2026-10-20 — Sessió 37: **Regressió del build.py resolta** (el joc no arrencava per un empaquetat del Banc 1 reescrit), **smoke test d'arrencada + verificació del DSK** afegits i integrats al build (`--check`), i **revisió del pla universal amb les mides REALS dels mapes** (habitacions incloses).

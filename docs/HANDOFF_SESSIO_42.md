@@ -1,3 +1,5 @@
+> **Document històric de sessió.** L'estat vigent és a [`docs/HANDOFF.md`](HANDOFF.md).
+
 # Handoff — Blues Brothers CPC (per obrir una sessió nova)
 
 Ets al repo `C:\Projects\bluesb_cpc`: port **1:1 DOS→CPC** de *The Blues Brothers*

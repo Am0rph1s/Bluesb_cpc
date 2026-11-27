@@ -31,13 +31,13 @@ SQV = os.path.join(PROJ, "assets", "bbdata", "ENEMI3.SQV")
 BIN = os.path.join(PROJ, "assets", "bbdata", "ENEMI3.BIN")
 PNG = os.path.join(PROJ, "graphics_edit", "level3_prison", "edit", "enemies_cpc.png")
 
-# (cel·la, frame SQV, fila on comença el contingut, x_shift en px Mode 0)
-# El blitter de projectils llegeix a partir del byte 4 (px 8) de cada fila
-# (+4 al punter), per tant el coet (8 px) es col·loca a px 8..15. La bola es
-# mes ampla (16 px) i es dibuixa amb h_off=0 des del byte 0.
+# (cel·la, frame SQV, fila on comença el contenidor, x_shift en px Mode 0)
+# El coet ocupa 8 px i el blitter el llegeix del byte 4 (px 8..15). La bola
+# ocupa els 16 px de la cela (32 px DOS -> 16 px Mode 0) i el blitter ha de
+# llegir-la des del byte 0; per tant no porta desplacament horitzontal.
 CELLS = [
     (14, 25, 13, 8),   # coet de la bazuka (16x9 DOS -> 8 px)
-    (15, 22, 13, 8),   # bola del presidiari: la bola (32x7) a la meitat dreta
+    (15, 22, 13, 0),   # bola del presidiari (32x7 DOS -> 16 px Mode 0)
 ]
 
 pk = importlib.import_module('pack_level')

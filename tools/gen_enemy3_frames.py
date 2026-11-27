@@ -13,7 +13,8 @@ Celes (16) - REPARTIMENT REAL (verificat amb tools/check_enemy_cells.py):
    8,9,10  t23 (op11) presidiari de cel·les    frames DOS 14,15,21
    11,12   t5  (op4)  presidiari amb casc      frames DOS 23,24
    13      projectils (copia de la cel·la 13 d'ENEMI1.BIN: ou/bala/plat)
-   14,15   lliures
+   14      coet de la bazuka (SQV 25, 8 px a la meitat dreta)
+   15      bola del presidiari (SQV 22, 16 px ampla)
 
 El tipus 5/op4 i el 23/op11 son movers (ascensors), no walkers de C6: els
 frames hi son per quan s'implementin.
@@ -46,6 +47,7 @@ sys.path.insert(0, HERE)
 
 from sprites import load_sqv_frames  # noqa: E402
 from gen_enemy_frames import pack_cell  # noqa: E402
+from gen_extra_frames import encode_pair, dos_to_cpc_pen  # noqa: E402
 
 SQV = os.path.join(PROJ, "assets", "bbdata", "ENEMI3.SQV")
 OUT_BIN = os.path.join(PROJ, "assets", "bbdata", "ENEMI3.BIN")
@@ -68,6 +70,14 @@ CELLS = [
     (12, 24),  # t5  walk B
 ]
 
+# (cela, frame SQV, fila dins la cela, desplacament horitzontal Mode 0).
+# Coet: 16 px DOS -> 8 px, llegit del byte 4. Bola: 32 px DOS -> 16 px,
+# llegida del byte 0 (level.c do_level_update_projectile, grab_type 12).
+PROJECTILE_CELLS = [
+    (14, 25, 13, 8),
+    (15, 22, 13, 0),
+]
+
 
 def crop_content(px, w, h):
     """Retalla al bbox del contingut real i l'ajusta a 16x32 (com L2)."""
@@ -88,6 +98,33 @@ def crop_content(px, w, h):
     return out, cw, ch
 
 
+def pack_projectile_cell(frames, fidx, row0, x_shift):
+    """Converteix un frame SQV a una cela de 16x32 sense retallar-lo."""
+    w, h, px = frames[fidx]
+    box = [[None] * 16 for _ in range(32)]
+    for y in range(h):
+        for xm in range(16):
+            xdos = (xm - x_shift) * 2
+            p0 = px[y][xdos] if 0 <= xdos < w else 0
+            p1 = px[y][xdos + 1] if 0 <= xdos + 1 < w else 0
+            val = 0
+            if p0 != 0 and p1 != 0:
+                val = p0 if p0 not in (3, 11) else p1
+            elif p0 != 0:
+                val = p0
+            elif p1 != 0:
+                val = p1
+            box[row0 + y][xm] = dos_to_cpc_pen.get(val)
+
+    data = bytearray()
+    for y in range(32):
+        for xb in range(8):
+            inv, img = encode_pair(box[y][xb * 2], box[y][xb * 2 + 1])
+            data.append(inv)
+            data.append(img)
+    return bytes(data)
+
+
 def main():
     frames = load_sqv_frames(SQV)
     print("ENEMI3.SQV: %d frames" % len(frames))
@@ -103,6 +140,8 @@ def main():
     l1 = open(L1_BIN, "rb").read()
     assert len(l1) >= 14 * 512, len(l1)
     cells[13] = l1[13 * 512:14 * 512]
+    for cell, fidx, row0, x_shift in PROJECTILE_CELLS:
+        cells[cell] = pack_projectile_cell(frames, fidx, row0, x_shift)
 
     out = b"".join(cells)
     assert len(out) == 16 * 512

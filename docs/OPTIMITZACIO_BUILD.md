@@ -1,3 +1,5 @@
+> **Document de referència de la pipeline de build.** Les xifres de memòria i rendiment del joc són a [`docs/HANDOFF.md`](HANDOFF.md).
+
 # Optimització de la Pipeline de Compilació — Blues Brothers CPC
 
 > **Data d'implementació**: 5-6 de novembre de 2026  

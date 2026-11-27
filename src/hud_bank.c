@@ -6,9 +6,10 @@
 // cridar-se amb 0xC0 mapejat: per tant NO fa cap bank_set() (el wrapper
 // resident ja deixa 0xC0 posat).
 //
-// Viu dins MUSBANK.BIN (C1, carregat pel FRONT abans del nivell) a partir de
-// 0x4C00, per sobre del player AKG (0x4000-0x4BFF) i per sota de la canco
-// del nivell (0x5000): no el trepitja cap carrega de nivell.
+// Viu dins MUSBANK.BIN (C1, carregat pel FRONT abans del nivell):
+// codi a 0x4C01..0x4F6A i dades a 0x4FCB..0x4FFF, per sobre del
+// player AKG (0x4000..0x4C00) i per sota de la canco del nivell
+// (0x5000): no el trepitja cap carrega de nivell.
 //
 // Els simbols residents (g_vram_start, g_lives_count...) els resol el link
 // amb obj/bank_equ.rel (com level_code.c).
@@ -237,12 +238,16 @@ void hud_render_b(void) {
         *p++ = h0 ? 8 : 0;
     }
     // Slots col.leccionables: slot i gris (19+4i,20+4i), color si ja s'ha
-    // recollit fins a aquest nivell (i < g_has_instrument -> 21+4i,22+4i).
-    p = &s_hud_layout[24];
-    for (i = 0; i < 5; i++) {
-        u8 sb = (u8)(19 + (i << 2) + ((i < g_has_instrument) ? 2 : 0));
-        *p++ = sb;
-        *p++ = (u8)(sb + 1);
+    // recollits fins al nivell actual (level.c:1096-1106). Si g_has_instrument
+    // es 0, s'hereten colors dels nivells anteriors via s_lv.level_id.
+    {
+        u8 colored = g_has_instrument ? g_has_instrument : s_lv.level_id;
+        p = &s_hud_layout[24];
+        for (i = 0; i < 5; i++) {
+            u8 sb = (u8)(19 + (i << 2) + ((i < colored) ? 2 : 0));
+            *p++ = sb;
+            *p++ = (u8)(sb + 1);
+        }
     }
 
     hud_blit_columns();

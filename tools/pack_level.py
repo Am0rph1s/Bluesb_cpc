@@ -20,6 +20,11 @@ PROJ = os.path.dirname(HERE)
 
 LEVEL_NAMES = ["magasin", "ent", "prison", "egou", "ville", "concert"]
 
+# Tile original de l'instrument obligatori a les dades DOS extretes
+# (ROOMS/MAP). No es el mateix ID a tots els nivells: L1=159, L2=60,
+# L3=149, L4=234, L5=65. L6 no en porta.
+INSTRUMENT_TILES = [159, 60, 149, 234, 65, 0]
+
 # Seqüències d'animació de tiles de DOS (level_tilesdata_1e8c a staticres.c)
 # indexades pel byte 4 de TRIG.BIN (op_table2). LONGITUD EXACTA 1:1 DOS
 # (no MCM6): el raig d'àcid fa 20 frames (10 on + 10 off = cicle 80 loops;
@@ -323,12 +328,13 @@ def build_level_pkg(level_idx=0, out_dir=None):
             if t_sw in (241, 245, 246):
                 used.add(t_sw)
                 switch_targets.add(t_sw)
+    instr_orig = INSTRUMENT_TILES[level_idx]
     if level_idx == 4:
         used |= {24, 65, 2}          # vinil, instrument, tile buit L5
     elif level_idx == 5:
         used |= {106}                # tile buit L6 (sense vinils ni instruments)
     else:
-        used |= {208, 159, 96}       # vinil, instrument, tile buit L1..L4
+        used |= {208, instr_orig, 96}  # vinil, instrument, tile buit L1..L4
     tile_order = sorted(used)
     for t in sorted(switch_targets - used):
         tile_order.append(t)
@@ -360,16 +366,14 @@ def build_level_pkg(level_idx=0, out_dir=None):
         inst_tile = remap[inst_tile]
     if level_idx == 4:
         tile_vinyl_c = remap[24]
-        tile_instr_c = remap[65]
         tile_empty_c = remap[2]
     elif level_idx == 5:
         tile_vinyl_c = 0
-        tile_instr_c = 0
         tile_empty_c = remap[106]
     else:
         tile_vinyl_c = remap[208]
-        tile_instr_c = remap[159]
         tile_empty_c = remap[96]
+    tile_instr_c = remap[instr_orig] if instr_orig else 0
     # Taula compacta de switches: (b6, n_states, n_changes, offset) + tiles.
     switch_b6_c, switch_ns, switch_nc, switch_off, switch_tiles = [], [], [], [], []
     for b6 in switch_b6s:

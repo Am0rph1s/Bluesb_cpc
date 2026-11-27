@@ -4,8 +4,8 @@
 ;; S'enllaca PRIMER del modul C6 (@0x5A00, darrere les dades):
 ;; 8 slots de 3 bytes (jp) a adreces FIXES per sempre
 ;; (0x5A00+3k). El resident hi crida via call_banked(0xC6, slot).
-;; Slots: 0 update, 1 restore, 2 draw, 3 init, 4/5 hit, 6 room_exit,
-;; 7 spr_key (M1). Afegir al FINAL.
+;; Slots: 0 update, 1 restore, 2 draw, 3 init, 4/5 hit, 6 dispatcher
+;; (room_exit o HUD copy), 7 spr_key (M1). Afegir al FINAL.
 ;; (init restaurat 10/26: sense crt0 al banc, els inicialitzadors
 ;; statics NO arriben a _DATA (el blob es packed); en2_init omple
 ;; l'spawn a runtime, 1 crida post-carrega.)
@@ -374,7 +374,7 @@ _spr_key_ops::
     ;; fins que en2_restore el netegi), cal flux complet per evitar que
     ;; _s_player_bg capturi una bala al passar sobre en Jake ajupit.
     ld      a, (_s_proj + 9)        ;; kind (0 = inactiu)
-    ld      hl, (_s_proj + 16)      ;; drawn_row_count[0..1]
+    ld      hl, (_s_proj + 17)      ;; drawn_row_count[0..1]
     or      l
     or      h
     ret     nz

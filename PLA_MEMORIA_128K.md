@@ -1,3 +1,5 @@
+> **Pla històric de memòria.** El layout vigent és a [`docs/HANDOFF.md`](docs/HANDOFF.md).
+
 # Pla de Memòria 128 KB i Full de Ruta (Blues Brothers CPC)
 
 Document de referència per al procés de reestructuració de memòria, banking de mecàniques, animacions completes d'en Jake, enemics, àudio i compressió de disc.

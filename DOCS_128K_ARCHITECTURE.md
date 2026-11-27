@@ -1,3 +1,5 @@
+> **Document històric de disseny inicial.** No reflecteix l'estat actual; la font de veritat és [`docs/HANDOFF.md`](docs/HANDOFF.md).
+
 # Blues Brothers CPC - Arquitectura Tècnica 128 KB (Doble Buffer & Bank Switching)
 
 Aquest document detalla l'arquitectura interna del port de **Blues Brothers** per a **Amstrad CPC 6128 (128 KB)**, dissenyat des de zero per a SDCC 4.5+ en ensamblador natiu Z80 i C. Explica la distribució de memòria, la gestió dels bancs del Gate Array, el sistema de doble memòria de vídeo per maquinari (sense flicker), el funcionament del blitter d'sprites, el motor d'scroll i la guia per continuar el desenvolupament.

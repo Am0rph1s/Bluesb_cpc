@@ -4,6 +4,22 @@ Aquest fitxer recull el detall cronolÃ²gic de les sessions i fites del project
 
 ---
 
+### 27/11/2026 - Selecció estratègica L3/L4 i auditoria inicial L4
+
+- **L3**: es descarta el guardià redundant slot 2 de la zona inicial dreta i es
+  recupera el guardià del checkpoint slot 27; es conserven les set rates.
+- **L4**: es descarta el patruller duplicat slot 26 i els peixos grans 13/17/20;
+  es conserven els peixos 18/19/23/24/29, inclosa la piscina aïllada.
+- Verificació de la taula C6 i captures CPCSyntaxError: 26 entrades per nivell,
+  checkpoint de L3 present i peix gran de L4 visible a la piscina aïllada.
+- **Auditoria L4 contra DOS**: diagnósticats dos blockers: falta la màquina
+  d'estats de canonades `op4..13` i el tractament d'aigua/rampes confon 11/12
+  amb 13/14/15. També es documenten desviacions de natació, peixos, checkpoint,
+  animació de sales i feedback de bombolles.
+- Build + `smoke_test --dsk-only` OK; `L3ENEMI` 2.261 B, `L4ENEMI` 2.333 B.
+
+---
+
 ### 27/11/2026 - Lot QA CPCSE: projectil L3, instruments, HUD i mort en escala
 
 - **L3-004**: cela 15 regenerada com a projectil complet de 16 px (SQV 22),

@@ -173,36 +173,37 @@ def generate(level_idx, out_path):
 
     max_enemies = 26
     if level_idx == 2:
-        # L3 te 28 objectes (11 t3 + 4 t4 + 4 t5 + 7 t6 + 2 t23) i ENEMY_N=26.
-        # Prioritzem els tipus especials (t23 presidiari, t5 bazuka, t4 policia)
-        # i deixem fora els guardians/rats sobrants. A mes, l'objecte t23 del
-        # slot 10 es a les SALES (y=1344, row 84 > 72): el port encara no te
-        # enemics a les sales, aixi que el deixem fora i conservem el del slot 28
-        # (y=1120, row 70, visible al nivell).
+        # L3: el presidiari del slot 10 es a les sales i el port encara no hi
+        # te enemics. Descartem també el guardià del slot 2, redundant al
+        # costat del policia de la zona inicial dreta. Aixi preservem el
+        # guardià del checkpoint (slot 27) i les set rates estrategiques.
         PRIO = {23: 0, 5: 1, 4: 2, 6: 3, 3: 4}
-        rows = [r for r in rows if not (r[1] == 23 and r[3] >= 72 * 16)]
+        rows = [r for r in rows
+                if not (r[1] == 23 and r[3] >= 72 * 16) and r[0] != 2]
         rows.sort(key=lambda r: (PRIO.get(r[1], 9), r[0]))
     if level_idx == 3:
-        # L4 te 31 objectes i ENEMY_N=26. Els slots 38..40 son jugadors/
-        # buits, pero els 31 enemics superen el limit d'estat del motor.
-        # 1) fora els enemics de les SALES (y >= map_h*16): el motor no els
-        #    pot fer servir al mapa principal.
-        # 2) prioritzem policies/rates/walkers/aranyes; els peixos grans
-        #    (kind 9) queden al final per no perdre enemics de joc.
+        # L4: fora l'enemic de les sales i seleccionem 26 enemics del mapa.
+        # Descartem el patruller slot 26, duplicat del slot 5 a 24 px, i tres
+        # peixos grans redundants (13, 17 i 20). Conservem els peixos 18, 19,
+        # 23, 24 i 29, inclosa la piscina aillada del slot 29.
         map_h = arrays["level_dim"][3 * 2 + 1] >> 4
         all_rows = list(rows)
         rows = [r for r in rows if r[3] + 32 < map_h * 16]
+        map_rows = list(rows)
+        selection_drops = {26, 13, 17, 20}
+        rows = [r for r in rows if r[0] not in selection_drops]
         rows.sort(key=lambda r: (r[4] in (8, 9), r[0]))
-        dropped = [r for r in all_rows if r not in rows]
+        dropped_rooms = [r for r in all_rows if r not in map_rows]
+        dropped_limit = [r for r in map_rows if r[0] in selection_drops]
         print("  L4: %d enemics DOS, %d dins el mapa; ENEMY_N=%d" %
-              (len(all_rows), len(rows), max_enemies))
-        if len(rows) > max_enemies:
-            print("  L4: queden fora per limit d'estat: %s" %
+              (len(all_rows), len(map_rows), max_enemies))
+        if dropped_limit:
+            print("  L4: descartats per seleccio estrategica: %s" %
                   ", ".join("slot %d tipus %d" % (r[0], r[1])
-                            for r in rows[max_enemies:]))
-        if dropped:
+                            for r in dropped_limit))
+        if dropped_rooms:
             print("  L4: descartats per sales: %s" %
-                  ", ".join("slot %d tipus %d" % (r[0], r[1]) for r in dropped))
+                  ", ".join("slot %d tipus %d" % (r[0], r[1]) for r in dropped_rooms))
     if len(rows) > max_enemies:
         rows = rows[:max_enemies]
     n = len(rows)

@@ -41,7 +41,100 @@ static i16 s_popup_wx;
 static i16 s_popup_wy;
 u8  s_popup_drawn[2];
 u16 s_popup_dst[2];
-u8  s_popup_bg[2][28];
+u8  s_popup_bg[2][30];
+
+#if LEVEL_SCAFFOLD_COUNT > 0
+static u8 s_scaff_t_cl, s_scaff_t_cr, s_scaff_t_el, s_scaff_t_er, s_scaff_t_bg;
+
+static void b5_scaff_copy(void) __naked {
+    __asm
+    ld c, a
+    ld b, d
+    call _b5_map_ptr_cb
+    ld a, (hl)
+    dec hl
+    ld d, (hl)
+    ld b, e
+    ld e, a
+    push bc
+    push de
+    call bsc_put$
+    pop de
+    pop bc
+    dec c
+    ld e, d
+bsc_put$:
+    ld a, (_g_cam_row)
+    srl a
+    ld l, a
+    ld a, b
+    sub l
+    cp #11
+    jr nc, bsc_mem$
+    ld a, (_g_cam_x4)
+    srl a
+    ld l, a
+    ld a, c
+    sub l
+    cp #21
+    jr nc, bsc_mem$
+    ld a, e
+    push af
+    inc sp
+    ld l, b
+    ld a, c
+    call _b5_set_tile
+    ret
+bsc_mem$:
+    call _b5_map_ptr_cb
+    ld (hl), e
+    ret
+_b5_map_ptr_cb:
+    ld a, b
+    srl a
+    ld h, a
+    ld a, c
+    jr nc, bmp_0$
+    or #0x80
+bmp_0$:
+    ld l, a
+    set 6, h
+    ret
+_b5_y_row_ix:
+    ld a, 2(ix)
+    ld l, 3(ix)
+_b5_y_row:
+    srl l
+    rra
+    srl l
+    rra
+    srl l
+    rra
+    srl l
+    rra
+    ret
+_b5_is_solid:
+    push bc
+    push de
+    ld l, a
+    ld a, c
+    call _b5_tile_type
+    cp #1
+    pop de
+    pop bc
+    ret
+    __endasm;
+}
+#endif
+
+#if LEVEL_ID == 3
+static u8 s_pipe_ud; // DOS unk54: 0=cap, 1=avall, 2=amunt
+static u8 s_pipe_lr; // DOS unk55: 0=cap, 1=dreta, 2=esquerra
+static u8 s_pipe_st; // DOS unk56: 0=fora, 1..9=tram actual
+#endif
+#if LEVEL_ID == 5
+static u16 s_concert_counter;
+#endif
 
 void moving_bank_respawn(void) {
     u8 i;
@@ -49,6 +142,14 @@ void moving_bank_respawn(void) {
 
     s_popup_timer = 0;
     s_popup_drawn[0] = s_popup_drawn[1] = 0;
+#if LEVEL_ID == 3
+    s_pipe_ud = 0;
+    s_pipe_lr = 0;
+    s_pipe_st = 0;
+#endif
+#if LEVEL_ID == 5
+    s_concert_counter = 0;
+#endif
 
 #if LEVEL_INST_TILE != 0
     MAP_MUT[(LEVEL_INST_ROW << 7) + LEVEL_INST_COL] = LEVEL_INST_TILE;
@@ -91,6 +192,62 @@ void moving_bank_respawn(void) {
     }
 #endif
 
+#if LEVEL_SCAFFOLD_COUNT > 0
+    __asm
+    push ix
+    ld ix, #_g_mag_elevators
+    ld b, #LEVEL_SCAFFOLD_COUNT
+sr_loop$:
+    push bc
+    call _b5_y_row_ix
+    ld d, a
+    ld c, 6(ix)
+    ld b, d
+    dec b
+    call _b5_map_ptr_cb
+    ld a, (_s_scaff_t_er)
+    ld (hl), a
+    dec hl
+    ld a, (_s_scaff_t_el)
+    ld (hl), a
+sr_up$:
+    dec b
+    jr z, sr_dn_init$
+    ld a, b
+    call _b5_is_solid
+    jr z, sr_dn_init$
+    call _b5_map_ptr_cb
+    ld a, (_s_scaff_t_cr)
+    ld (hl), a
+    dec hl
+    ld a, (_s_scaff_t_cl)
+    ld (hl), a
+    jr sr_up$
+sr_dn_init$:
+    ld b, d
+sr_dn$:
+    ld a, b
+    cp #LEVEL_MAP_H
+    jr nc, sr_next$
+    call _b5_is_solid
+    jr z, sr_next$
+    call _b5_map_ptr_cb
+    ld a, (_s_scaff_t_bg)
+    ld (hl), a
+    dec hl
+    ld (hl), a
+    inc b
+    jr sr_dn$
+sr_next$:
+    ld de, #16
+    add ix, de
+    pop bc
+    dec b
+    jp nz, sr_loop$
+    pop ix
+    __endasm;
+#endif
+
 #if LEVEL_PRESS_COUNT > 0
     e = &g_mag_elevators[MAG_ELEVATOR_COUNT];
     for (i = 0; i < LEVEL_PRESS_COUNT; i++, e++) {
@@ -115,6 +272,35 @@ void moving_bank_init(void) {
     g_level_complete = 0;
     g_checkpoint = 0;
     s_dance_timer = 0;
+
+#if LEVEL_SCAFFOLD_COUNT > 0
+    __asm
+    ld a, (_s_bank_map_col)
+    ld c, a
+    ld hl, (_s_bank_start_y)
+    ld a, l
+    ld l, h
+    call _b5_y_row
+    ld b, a
+    call _b5_map_ptr_cb
+    ld a, (hl)
+    ld (_s_scaff_t_bg), a
+    dec b
+    call _b5_map_ptr_cb
+    ld a, (hl)
+    ld (_s_scaff_t_er), a
+    dec hl
+    ld a, (hl)
+    ld (_s_scaff_t_el), a
+    dec b
+    call _b5_map_ptr_cb
+    ld a, (hl)
+    ld (_s_scaff_t_cr), a
+    dec hl
+    ld a, (hl)
+    ld (_s_scaff_t_cl), a
+    __endasm;
+#endif
 
     moving_bank_respawn();
 }
@@ -145,15 +331,15 @@ mbf_start$:
     ld b, #LEVEL_SCAFFOLD_COUNT
     ld c, #0
 mbf_scaff_loop$:
-    ; Check X: (u16)(center_x - bc_a + 20) < 41
+    ; Check X: (u16)(center_x - bc_a + 3) < 23  (|px + 8 - center_x| < 12)
     ld l, 0 (ix)
     ld h, 1 (ix)
     ld de, (_bc_a)
     or a
     sbc hl, de
-    ld de, #20
+    ld de, #3
     add hl, de
-    ld de, #41
+    ld de, #23
     or a
     sbc hl, de
     jr nc, mbf_scaff_next$
@@ -162,9 +348,9 @@ mbf_scaff_loop$:
     ld h, 3 (ix)
     ld de, #-20
     add hl, de
-    ; check bc_b <= surface + 8  <=>  (surface + 8) - bc_b >= 0
+    ; check bc_b <= surface + 4  <=>  (surface + 4) - bc_b >= 0
     push hl
-    ld de, #8
+    ld de, #4
     add hl, de
     ld de, (_bc_b)
     or a
@@ -205,15 +391,14 @@ mbf_scaff_next$:
     ld b, #LEVEL_ELEVATOR_COUNT
     ld c, #0
 mbf_elev_loop$:
-    ; Check X: (u16)(center_x - bc_a + 8) < 33
+    ; Check X: (u16)(center_x - bc_a - 1) < 15  (px + 8 in [center_x - 7, center_x + 7])
     ld l, 0 (ix)
     ld h, 1 (ix)
     ld de, (_bc_a)
     or a
     sbc hl, de
-    ld de, #8
-    add hl, de
-    ld de, #33
+    dec hl
+    ld de, #15
     or a
     sbc hl, de
     jr nc, mbf_elev_next$
@@ -222,9 +407,9 @@ mbf_elev_loop$:
     ld h, 3 (ix)
     ld de, #-14
     add hl, de
-    ; check bc_b <= surface + 8  <=>  (surface + 8) - bc_b >= 0
+    ; check bc_b <= surface + 4  <=>  (surface + 4) - bc_b >= 0
     push hl
-    ld de, #8
+    ld de, #4
     add hl, de
     ld de, (_bc_b)
     or a
@@ -271,30 +456,95 @@ mbf_elev_next$:
 }
 
 static void b5_update_entities_and_spans(void) {
+#if LEVEL_SCAFFOLD_COUNT == 0 && (LEVEL_ELEVATOR_COUNT > 0 || LEVEL_PRESS_COUNT > 0)
     u8 i;
+#endif
 #if LEVEL_SCAFFOLD_COUNT > 0
-    MovingElevator* e = g_mag_elevators;
-    for (i = 0; i < LEVEL_SCAFFOLD_COUNT; i++, e++) {
-        u8 row;
-        i8 dir;
-        e->delta_y = 0;
-        e->frame = 0;
-        if (e->wait < 40) { e->wait++; continue; }
-        row = (u8)(e->y >> 4);
-        dir = e->direction;
-        if (dir < 0) {
-            if (row >= 3 && b5_tile_type(e->map_col, (u8)(row - 3)) == 1) {
-                e->direction = 1; e->wait = 1; continue;
-            }
-            e->delta_y = -2;
-        } else {
-            if (b5_tile_type(e->map_col, (u8)(row + 1)) == 1) {
-                e->direction = -1; e->wait = 1; continue;
-            }
-            e->delta_y = 2;
-        }
-        e->y = (i16)(e->y + e->delta_y);
-    }
+    __asm
+    push ix
+    ld ix, #_g_mag_elevators
+    ld b, #LEVEL_SCAFFOLD_COUNT
+sc_loop$:
+    ld 4(ix), #0
+    ld 9(ix), #0
+    ld a, 7(ix)
+    cp #40
+    jr nc, sc_move$
+    inc 7(ix)
+    jp sc_next$
+sc_move$:
+    call _b5_y_row_ix
+    ld e, a
+    ld c, 6(ix)
+    bit 7, 5(ix)
+    jr z, sc_down$
+    ld a, e
+    cp #3
+    jr c, sc_up_go$
+    sub #3
+    call _b5_is_solid
+    jr nz, sc_up_go$
+    ld 5(ix), #1
+    ld 7(ix), #1
+sc_up_go$:
+    ld a, 2(ix)
+    and #0x0f
+    jr nz, sc_up_y$
+    ld a, e
+    or a
+    jr z, sc_up_y$
+    ld d, e
+    dec e
+    push bc
+    ld a, c
+    call _b5_scaff_copy
+    pop bc
+sc_up_y$:
+    ld 4(ix), #-2
+    ld l, 2(ix)
+    ld h, 3(ix)
+    dec hl
+    dec hl
+    jr sc_save_y$
+sc_down$:
+    ld a, e
+    inc a
+    call _b5_is_solid
+    jr nz, sc_dn_go$
+    ld 5(ix), #-1
+    ld 7(ix), #1
+    jr sc_next$
+sc_dn_go$:
+    ld a, 2(ix)
+    and #0x0f
+    cp #12
+    jr nz, sc_dn_y$
+    ld a, e
+    cp #2
+    jr c, sc_dn_y$
+    ld d, e
+    dec d
+    dec d
+    push bc
+    ld a, c
+    call _b5_scaff_copy
+    pop bc
+sc_dn_y$:
+    ld 4(ix), #2
+    ld l, 2(ix)
+    ld h, 3(ix)
+    inc hl
+    inc hl
+sc_save_y$:
+    ld 2(ix), l
+    ld 3(ix), h
+sc_next$:
+    ld de, #16
+    add ix, de
+    dec b
+    jp nz, sc_loop$
+    pop ix
+    __endasm;
 #elif LEVEL_ELEVATOR_COUNT == 0 && LEVEL_PRESS_COUNT > 0
     MovingElevator* e = &g_mag_elevators[MAG_ELEVATOR_COUNT];
     for (i = 0; i < LEVEL_PRESS_COUNT; i++, e++) {
@@ -326,33 +576,29 @@ static void b5_update_entities_and_spans(void) {
 #if LEVEL_ID == 5
         if (e->direction < 0) {
             if (row >= 5 && b5_tile_type(e->map_col, (u8)(row - 5)) != 0) {
-                e->direction = 1; e->wait = 1; continue;
+                e->direction = 1; e->wait = 1;
             }
             e->delta_y = -2;
         } else {
             if (b5_tile_type(e->map_col, (u8)(row + 1)) != 0) {
-                e->direction = -1; e->wait = 1; continue;
+                e->direction = -1; e->wait = 1;
             }
             e->delta_y = 2;
         }
 #else
-        {
-            u8 step = (((e->anim_tick & 7) < 3) ? 3 : 2);
-            if (e->direction < 0) {
-                if (row >= 4 && b5_tile_type(e->map_col, (u8)(row - 4)) == 10) {
-                    e->direction = 1; e->wait = 1; continue;
-                }
-                e->delta_y = (i8)-(i8)step;
-            } else {
-                if (b5_tile_type(e->map_col, (u8)(row + 1)) == 10) {
-                    e->direction = -1; e->wait = 1; continue;
-                }
-                e->delta_y = (i8)step;
+        if (e->direction < 0) {
+            if (row >= 4 && b5_tile_type(e->map_col, (u8)(row - 4)) == 10) {
+                e->direction = 1; e->wait = 1;
             }
+            e->delta_y = -2;
+        } else {
+            if (b5_tile_type(e->map_col, (u8)(row + 1)) == 10) {
+                e->direction = -1; e->wait = 1;
+            }
+            e->delta_y = 2;
         }
 #endif
         e->y = (i16)(e->y + e->delta_y);
-        e->anim_tick++;
     }
 #endif
 
@@ -374,11 +620,10 @@ static void b5_check_bonus_triggers(u8 col, u8 row, u8 crouch) {
     u8 b6, idx;
     const LevelTriggerEntry* e;
 
-    if (row >= s_lv.room_row0) return;
     tp = b5_trig_ptr(col, row);
     if (!tp) return;
     b6 = tp[TP_B6];
-    if (b6 == 255 && !crouch && row > 0) {
+    if (b6 == 255 && !crouch && !s_crouch_hold && row > 0) {
         row--;
         tp = b5_trig_ptr(col, row);
         if (!tp) return;
@@ -386,16 +631,12 @@ static void b5_check_bonus_triggers(u8 col, u8 row, u8 crouch) {
     }
 #if LEVEL_HAS_ACID
     if (b6 >= 2 && b6 <= 5) {
-        acid_hurt((b6 == 2) ? -112 : (b6 == 3) ? -80 : -40);
+        static const i8 s_acid_vy[4] = { -112, -80, -40, -40 };
+        static const i8 s_acid_vx[4] = {    0,  20,  44, -44 };
+        u8 ai = (u8)(b6 - 2);
+        bc_b = (u16)(i16)s_acid_vx[ai];
+        acid_hurt((i16)s_acid_vy[ai]);
         return;
-    }
-    if (!crouch && !s_crouch_hold && row > 0) {
-        const u8* tp2 = b5_trig_ptr(col, (u8)(row - 1));
-        if (tp2 && tp2[TP_B6] >= 2 && tp2[TP_B6] <= 5) {
-            u8 ab6 = tp2[TP_B6];
-            acid_hurt((ab6 == 2) ? -112 : (ab6 == 3) ? -80 : -40);
-            return;
-        }
     }
 #endif
     if (b6 >= 64) return;
@@ -482,6 +723,21 @@ void moving_bank_update(void) {
         }
     }
 
+#if LEVEL_ID == 5
+    if (s_concert_counter) {
+        if (s_concert_counter < 333) {
+            s_concert_counter++;
+        } else {
+            g_level_complete = 1;
+        }
+        s_dance_timer = (u8)((s_concert_counter & 8) ? 8 : 1);
+        s_vx = 0;
+        bc_r = 0;
+        g_belt_push = 0;
+        return;
+    }
+#endif
+
     if (s_dance_timer || s_dying_timer) {
         if (s_dance_timer) s_dance_timer--;
         s_vx = 0;
@@ -505,18 +761,18 @@ void moving_bank_update(void) {
 #endif
 #if LEVEL_ID == 5
     {
-        const u8* tp = b5_trig_ptr(col, row);
+        u8 frow = (u8)(((s_py8 >> 3) + PH) >> 4);
+        const u8* tp = b5_trig_ptr(col, frow);
         u8 op = tp ? tp[2] : 255;
         g_on_ice = 0;
-        if (op == 40) {
-            static u16 s_concert_counter = 0;
-            s_dance_timer = 2;
+        if (op == 40 && s_on_ground) {
+            s_concert_counter = 1;
+            s_dance_timer = 1;
             s_vx = 0;
-            if (s_concert_counter < 400) {
-                s_concert_counter++;
-            } else {
-                g_level_complete = 1;
-            }
+            if (s_carry_kind) carry_abort();
+            bc_r = 0;
+            g_belt_push = 0;
+            return;
         }
     }
 #endif
@@ -535,6 +791,7 @@ void moving_bank_update(void) {
                 jx + 3  <= pe->center_x + PRESS_HALF_W &&
                 jy + 30 >= pe->y - PRESS_OBJECT_H &&
                 jtop    <= pe->y) {
+                bc_b = 0;
                 acid_hurt(0);
                 break;
             }
@@ -572,17 +829,13 @@ void moving_bank_update(void) {
             u8 mid_tt = b5_tile_type(col, (u8)(((s_py8 >> 3) + 16) >> 4));
             if (mid_tt >= 11 && mid_tt <= 15) is_water = 1;
         }
-        if (tt != 6 && tt != 7 && !is_water && !s_climb_prev && (jump || crouch)) {
-            if (col > 0 && b5_tile_type((u8)(col - 1), row) == 7) { col--; tt = 7; }
-            else if (b5_tile_type((u8)(col + 1), row) == 7) { col++; tt = 7; }
-        }
         if (tt == 6 || tt == 7 || is_water) {
-            u8 at_base = (u8)(s_on_ground && b5_solid_ceil(col, (u8)(row + 1)));
             if (tt == 6 || tt == 7) {
                 if (tt == 7 && s_climb_prev != 1 && (jump || crouch)) {
                     s_px8 = (i16)((((u16)col << 3) - 4) * SUB);
                 }
-                if (s_climb_prev || jump || crouch || !at_base) {
+                if (s_climb_prev == 1 || jump || crouch ||
+                    (tt == 6 && !(s_on_ground && b5_solid_ceil(col, (u8)(row + 1))))) {
                     climbing = 1;
                     s_climb_t6 = (tt == 6);
                     s_on_ground = 0;
@@ -598,7 +851,8 @@ void moving_bank_update(void) {
                 if (s_carry_kind == 2 || s_carry_kind == 8) carry_abort();
                 if (jump) {
                     u8 cr = (u8)(((s_py8 >> 3) + 10) >> 4);
-                    if (b5_tile_type(col, cr) >= 11) {
+                    if (b5_tile_type(col, cr) >= 11 ||
+                        (cr > 0 && b5_tile_type(col, (u8)(cr - 1)) >= 11)) {
                         s_vy = -16;
                     } else if (b5_tile_type(col, (u8)(cr + 1)) >= 11) {
                         s_vy = 0;
@@ -611,27 +865,19 @@ void moving_bank_update(void) {
                 } else if (crouch) {
                     s_vy = 16;
                 } else {
-                    u8 hr = (u8)(((s_py8 >> 3) + 8) >> 4);
-                    if (b5_tile_type(col, hr) < 11 && !b5_solid_ceil(col, hr)) {
-                        s_vy = 8;
-                    } else {
-                        s_vy = 0;
-                    }
+                    s_vy = 8;
                 }
                 s_ground_elevator = -1;
             }
         }
     }
 #else
-    if (tt != 6 && tt != 7 && !s_climb_prev && (jump || crouch)) {
-        if (col > 0 && b5_tile_type((u8)(col - 1), row) == 7) { col--; tt = 7; }
-        else if (b5_tile_type((u8)(col + 1), row) == 7) { col++; tt = 7; }
-    }
     if (tt == 6 || tt == 7) {
         if (tt == 7 && s_climb_prev != 1 && (jump || crouch)) {
             s_px8 = (i16)((((u16)col << 3) - 4) * SUB);
         }
-        if (s_climb_prev || jump || crouch || !(s_on_ground && b5_solid_ceil(col, (u8)(row + 1)))) {
+        if (s_climb_prev == 1 || jump || crouch ||
+            (tt == 6 && !(s_on_ground && b5_solid_ceil(col, (u8)(row + 1))))) {
             climbing = 1;
             s_climb_t6 = (tt == 6);
             s_on_ground = 0;
@@ -707,8 +953,12 @@ void moving_bank_update(void) {
     bc_r = 0;
 #endif
 #if LEVEL_HAS_SLOPES
-    // Rampes diagonals 1:1 DOS (level.c:1447-1470 do_level_fixup_object_position + tiles.c:480-529 op 32..35)
+    // Rampes diagonals 1:1 DOS (level.c:1447-1470 + tiles.c:480-574 op 32..39)
+#if LEVEL_ID == 3
+    if ((!climbing || climbing == 2) && s_carry_kind == 0 && s_vy >= 0) {
+#else
     if (!climbing && s_carry_kind == 0 && s_vy >= 0) {
+#endif
         u8 fc = (u8)(((s_px8 >> 3) + 8) >> 3);
         u8 fr = (u8)(((s_py8 >> 3) + PH) >> 4);
         u8 stt = b5_tile_type(fc, fr);
@@ -719,6 +969,7 @@ void moving_bank_update(void) {
         if (stt == 2 || stt == 3 || stt == 14 || stt == 15) {
             const u8* stp;
             u8 sop;
+            i16 target_y8;
             if ((stt == 3 || stt == 15) && fr > 0) {
                 fr--;
             }
@@ -729,7 +980,18 @@ void moving_bank_update(void) {
                 i8 yoff = (sop == 34 || sop == 35 || sop == 38 || sop == 39)
                           ? (i8)sub_x
                           : (i8)(15 - sub_x);
-                s_py8 = (i16)((((i16)fr << 4) + yoff - PH) * SUB);
+                target_y8 = (i16)((((i16)fr << 4) + yoff - PH) * SUB);
+            }
+#if LEVEL_ID == 3
+            if (climbing == 2) {
+                if (stt >= 14 && s_py8 >= target_y8) {
+                    s_py8 = target_y8;
+                    s_vy = 0;
+                }
+            } else
+#endif
+            {
+                s_py8 = target_y8;
                 s_vy = 0;
                 s_on_ground = 1;
                 g_on_ice = 2;
@@ -809,6 +1071,82 @@ void moving_bank_update(void) {
                     climbing = 0;
                 }
             }
+        }
+    }
+#endif
+#if LEVEL_ID == 3
+    // Tuberies bidireccionals de les clavegueres (1:1 DOS tiles.c:119-266 op 4..13)
+    {
+        i16 jx = s_px8 >> 3;
+        i16 jy = s_py8 >> 3;
+        u8 pcol = (u8)((jx + 5) >> 3);
+        u8 prow = (u8)((jy + (s_on_ground ? PH : (PH - 1))) >> 4);
+        const u8* tp;
+        u8 op;
+        if (s_vy < 0 || s_pipe_ud == 2) {
+            u8 pr = (u8)((jy + (PH - 1)) >> 4);
+            prow = (pr >= 2) ? (u8)(pr - 2) : 0;
+        }
+        tp = b5_trig_ptr(pcol, prow);
+        op = tp ? tp[2] : 255;
+
+        if (op == 4) {
+            if (s_pipe_ud == 0) {
+                if (s_vy >= 0) {
+                    s_pipe_ud = 0; s_pipe_lr = 0; s_pipe_st = 8;
+                }
+            } else {
+                s_pipe_ud = 0; s_pipe_lr = 0; s_pipe_st = 0;
+                // 1:1 DOS tiles.c:130 (yvelocity=-8 + yfriction=8 -> primer pas -16 px/f; +GRAV=16 -> -144)
+                s_vy = -144;
+                s_on_ground = 0;
+                climbing = 0;
+            }
+        } else if (op == 6) {
+            if (s_pipe_st == 0) {
+                s_pipe_ud = 2; s_pipe_lr = 0; s_pipe_st = 7;
+            } else if (s_pipe_st != 7) {
+                s_pipe_ud = 0; s_pipe_lr = 0; s_pipe_st = 0;
+                climbing = 0;
+            }
+        } else if (s_pipe_st != 0) {
+            if (op == 7) {
+                if (s_pipe_st == 2 || s_pipe_st == 7) s_pipe_ud = 2;
+                s_pipe_st = 1;
+            } else if (op == 8) {
+                if (s_pipe_st == 1 || s_pipe_st == 5 || s_pipe_st == 6 || s_pipe_st == 8) s_pipe_lr = 1;
+                else if (s_pipe_st == 3 || s_pipe_st == 4) s_pipe_ud = 2;
+            } else if (op == 9 || op == 10) {
+                s_pipe_st = 3; s_pipe_ud = 0;
+            } else if (op == 11) {
+                if (s_pipe_st == 1) s_pipe_lr = 2;
+                else if (s_pipe_st == 3) s_pipe_ud = 2;
+                s_pipe_st = 4;
+            } else if (op == 12) {
+                if (s_pipe_st == 1) { s_pipe_lr = 1; s_pipe_ud = 2; }
+                else if (s_pipe_st == 3 || s_pipe_st == 6) { s_pipe_ud = 1; s_pipe_lr = 0; }
+                s_pipe_st = 5;
+            } else if (op == 13) {
+                if (s_pipe_st == 1) { s_pipe_lr = 2; s_pipe_ud = 2; }
+                else if (s_pipe_st == 3) { s_pipe_ud = 1; }
+                s_pipe_st = 6;
+            }
+        }
+
+        if (s_pipe_st != 0) {
+            climbing = 4;
+            s_crouch_hold = 0;
+            g_belt_push = 0;
+            if (s_pipe_ud == 2) {
+                s_vy = -72;
+                s_on_ground = 0;
+            } else if (!s_on_ground) {
+                s_vy = (i16)(s_vy + 16);
+                if (s_vy > 96) s_vy = 96;
+            } else {
+                s_vy = 0;
+            }
+            s_vx = (s_pipe_lr == 1) ? 56 : ((s_pipe_lr == 2) ? -56 : 0);
         }
     }
 #endif
@@ -915,13 +1253,13 @@ void moving_bank_conveyor(void) {
     if (s_popup_timer && page <= 1) {
         u16 rx = (u16)(s_popup_wx - (g_cam_x4 << 2));
         u16 ry = (u16)(s_popup_wy - (g_cam_row << 3));
-        if (rx <= 152 && ry <= 153) {
+        if (rx <= 148 && ry <= 155) {
             g_moving_dst = (u16)ring_address(page, s_popup_wx, s_popup_wy);
             s_popup_dst[page] = g_moving_dst;
             g_moving_background = (u16)s_popup_bg[page];
             g_moving_sprite = (u16)s_popup_sprites[s_popup_idx];
-            g_moving_span = 4;
-            g_moving_rows = 7;
+            g_moving_span = 6;
+            g_moving_rows = 5;
             g_moving_spr_skip = 0;
             moving_blit_box();
             s_popup_drawn[page] = 1;

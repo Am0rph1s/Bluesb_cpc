@@ -813,7 +813,8 @@ def build_enemybank(force, level_idx=None):
     if level_idx == 3:
         gen4 = os.path.join(PROJ, "tools", "gen_enemy4_frames.py")
         sqv4 = os.path.join(PROJ, "assets", "bbdata", "ENEMI4.SQV")
-        if force or is_stale(frames_path, [gen4, sqv4]):
+        edit4 = os.path.join(PROJ, "graphics_edit", "level4_sewers", "edit", "enemies_cpc.png")
+        if not (os.path.exists(edit4) and os.path.exists(frames_path)) and (force or is_stale(frames_path, [gen4, sqv4])):
             run([sys.executable, gen4])
             mark_fresh(frames_path, [gen4, sqv4])
     if level_idx == 4:
@@ -1186,10 +1187,12 @@ def build_c1_pre(level_idx, song_bin):
     obj = os.path.join(PROJ, "obj")
     mdata = open(song_bin, "rb").read()
     hud_raw = _hud_strips_raw()
-    go_src = os.path.join(PROJ, "assets", "bbdata", "GAMEOVER.BIN")
-    if not os.path.exists(go_src):
+    go_src = os.path.join(PROJ, "assets", "bbdata", "GAMEOVER_%d.BIN" % level_idx)
+    gen_go_py = os.path.join(HERE, "gen_gameover.py")
+    go_sqv = os.path.join(PROJ, "assets", "bbdata", "SPRITE.SQV")
+    if is_stale(go_src, [gen_go_py, go_sqv]):
         import gen_gameover
-        gen_gameover.generate_gameover()
+        gen_gameover.generate_gameover(level_idx)
     go_raw = open(go_src, "rb").read()
     assert len(go_raw) == 1360, len(go_raw)
     rooms_data = open(os.path.join(PROJ, "assets", "bbdata",
@@ -1755,7 +1758,7 @@ def build_level_bundles(force=False):
     if force or is_stale(jake_dst, [pf_src, ex_src, pr_bin]):
         pf_data = open(pf_src, "rb").read()
         ex_data = open(ex_src, "rb").read()
-        raw = pf_data + bytes(960) + ex_data + bytes(0x80) + pr_data
+        raw = pf_data + bytes(14880 - len(pf_data)) + ex_data + bytes(0x80) + pr_data
         assert len(raw) == 16128, len(raw)
         out, _ = zx0_compress(bytes(raw), classic=True, quick=ZX0_QUICK)
         open(jake_dst, "wb").write(bytes(out))
@@ -1768,7 +1771,7 @@ def build_level_bundles(force=False):
     if force or is_stale(elwood_dst, [el_src, ex_src, pr_bin]):
         el_data = open(el_src, "rb").read()
         ex_data = open(ex_src, "rb").read()
-        raw = el_data + bytes(960) + ex_data + bytes(0x80) + pr_data
+        raw = el_data + bytes(14880 - len(el_data)) + ex_data + bytes(0x80) + pr_data
         assert len(raw) == 16128, len(raw)
         out, _ = zx0_compress(bytes(raw), classic=True, quick=ZX0_QUICK)
         open(elwood_dst, "wb").write(bytes(out))

@@ -133,14 +133,14 @@
   },
   {
     "pen": 12,
-    "ink_number": 2,
-    "ga_code": "0x55",
+    "ink_number": 14,
+    "ga_code": "0x5F",
     "rgb": [
-      0,
-      0,
+      128,
+      128,
       255
     ],
-    "color_name": "Bright Blue"
+    "color_name": "Pastel Blue"
   },
   {
     "pen": 13,

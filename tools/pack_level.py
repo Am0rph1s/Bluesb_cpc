@@ -34,15 +34,15 @@ LEVEL_PALETTES = [
     # L1: Magatzem (magasin)
     [0x4B, 0x47, 0x40, 0x55, 0x44, 0x43, 0x5B, 0x4C, 0x57, 0x56, 0x52, 0x54, 0x5F, 0x5C, 0x58, 0x5D],
     # L2: Fabrica (ent)
-    [0x4B, 0x47, 0x40, 0x46, 0x44, 0x55, 0x5E, 0x58, 0x57, 0x5D, 0x4C, 0x54, 0x45, 0x5C, 0x4D, 0x56],
+    [0x4B, 0x47, 0x40, 0x46, 0x44, 0x55, 0x5E, 0x58, 0x57, 0x5D, 0x4C, 0x54, 0x45, 0x5C, 0x4D, 0x5F],
     # L3: Preso (prison)
     [0x4B, 0x47, 0x40, 0x5F, 0x44, 0x43, 0x55, 0x5C, 0x57, 0x56, 0x52, 0x54, 0x5B, 0x4C, 0x5E, 0x58],
     # L4: Clavegueres (egou)
     [0x4B, 0x47, 0x5E, 0x46, 0x44, 0x57, 0x5F, 0x40, 0x45, 0x58, 0x5D, 0x54, 0x5C, 0x4C, 0x55, 0x5B],
     # L5: Ciutat / Teulades (ville)
-    [0x4B, 0x47, 0x5E, 0x40, 0x44, 0x5C, 0x45, 0x4F, 0x46, 0x58, 0x5B, 0x54, 0x55, 0x5D, 0x4C, 0x4D],
+    [0x4B, 0x47, 0x5E, 0x40, 0x44, 0x5C, 0x45, 0x4F, 0x46, 0x58, 0x5B, 0x54, 0x5F, 0x5D, 0x4C, 0x4D],
     # L6: Concert (concert)
-    [0x4B, 0x47, 0x58, 0x57, 0x44, 0x43, 0x5C, 0x5B, 0x46, 0x55, 0x4E, 0x54, 0x5D, 0x4C, 0x4A, 0x5F],
+    [0x4B, 0x47, 0x58, 0x57, 0x44, 0x43, 0x5C, 0x5B, 0x46, 0x40, 0x4E, 0x54, 0x5D, 0x4C, 0x4A, 0x5F],
 ]
 
 DOS_ANIM_SEQS = {
@@ -66,6 +66,10 @@ DOS_ANIM_SEQS = {
          90, 90, 90, 90, 90, 90, 90, 90, 90, 90],  # level_tiledata_1dcf (20: 10 on + 10 off b6=255)
     60: [10, 46, 47, 38, 47, 38, 46, 47, 38, 46, 38,
          10, 10, 10, 10, 10, 10, 10, 10, 10],  # level_tiledata_1de5 (20: 11 on + 9 off)
+    63: [157, 158, 174],  # level_tiledata_1e00: banderola fi de nivell L1 (3 frames)
+    64: [205, 206, 207],  # level_tiledata_1e05: banderola fi de nivell L2 (3 frames)
+    66: [165, 166, 167],  # banderola fi de nivell L4 (3 frames)
+    70: [236, 237, 238],  # level_tiledata_1e0a: banderola fi de nivell L3 (3 frames)
     76: [131, 199],       # level_tiledata_1e48: superfície d'aigua (peixeres)
     77: [149, 217],       # level_tiledata_1e4c: vora dreta peixera
     # L5 VILLE (fanals i retols)
@@ -213,15 +217,11 @@ def build_level_pkg(level_idx=0, out_dir=None):
         for slot in range(7):
             dos_x = xpos_arr[slot]
             dos_y = ypos_arr[slot]
-            cpc_x = (dos_x >> 1) - 12
-            scaffolds.append((slot, cpc_x, dos_y, (cpc_x + 12) >> 3))
+            center_x = dos_x >> 1
+            scaffolds.append((slot, center_x, dos_y, center_x >> 3))
         elev_x = [s[1] for s in scaffolds]
         elev_y = [s[2] for s in scaffolds]
         elev_col = [s[3] for s in scaffolds]
-        start_px = 32
-        start_py = 1106
-        cam0_x4 = 0
-        cam0_row = 124
     elif level_idx == 5:
         elev_x = [528, 528]
         elev_y = [448, 688]
@@ -238,7 +238,10 @@ def build_level_pkg(level_idx=0, out_dir=None):
     DOS_RESTART_X = [720, 912, 336, 288, 960, 64]
     DOS_RESTART_Y = [496, 752, 816, 304, 592, 352]
     chk_px = (DOS_RESTART_X[level_idx] - 16) // 2
-    chk_py = DOS_RESTART_Y[level_idx] - 32
+    if level_idx == 2:
+        # L3: DOS_RESTART_X=336 -> col 20 es paret solida; centrar a col 21 (164)
+        chk_px = 164
+    chk_py = DOS_RESTART_Y[level_idx] - (30 if level_idx == 4 else 32)
     chk_cam_x4 = max(0, min((map_w * 2) - 40, (chk_px - 80) // 4))
     chk_cam_row = max(0, min((map_h * 2) - 20, (chk_py - 80) // 8))
 
@@ -303,7 +306,9 @@ def build_level_pkg(level_idx=0, out_dir=None):
         b4 = trig_bin[p2 * 10 + 4]
         final_bg = p2
         if 128 <= b4 < 255:
-            final_bg = arrays[names4b[b4 - 128]][-1]
+            # DOS staticres.c trunca level_tiledata_1b18 (b4=143, 0x1B18..0x1B1E) a 6 B,
+            # ometent el 7e byte 0x01 (totxanes netes) que TRIG4.BIN[49][8]=6 llegeix.
+            final_bg = 1 if b4 == 143 else arrays[names4b[b4 - 128]][-1]
         # (kind=p[1], bg_tile, add_vinyls=p[3], sub_vinyls=p[4], add_heart=p[5],
         #  special_anim=p[6], instrument=p[7], exit_flag=p[8], popup_or_chk=p[9], add_life=p[10], b6)
         trig_entries.append((p[1], final_bg, p[3], p[4], p[5], p[6], p[7], p[8], p[9], p[10], b6))
@@ -574,37 +579,50 @@ def build_level_pkg(level_idx=0, out_dir=None):
 
     lines.append("")
 
-    # Extreure només els sprites emergents de DOS usats pel nivell (SPRITE.SQV frames 128..134 -> grab_type 16..22)
-    # 16x7 px DOS -> 8x7 px Mode 0 = 4 bytes/fila * 2 [inv_mask, img] * 7 files = 56 bytes/popup
+    # Popups emergents 12x5 px Mode 0 (6 bytes/fila * 2 [inv_mask, img] * 5 files = 60 bytes/popup)
+    # Dibuixats amb font pixelada neta en blanc (pen 0) perquè 1UP, +50, -10, -20... siguin llegibles.
     sys.path.insert(0, os.path.join(HERE, "bbdata"))
     from sprites import load_sqv_frames  # noqa: E402
-    from gen_extra_frames import encode_pair, dos_to_cpc_pen  # noqa: E402
+    from gen_extra_frames import encode_pair  # noqa: E402
 
     sqv_frames = load_sqv_frames(os.path.join(PROJ, "assets", "bbdata", "SPRITE.SQV"))
+
     popup_labels = {16: "-10", 17: "-20", 18: "-30", 19: "-40", 20: "-50", 21: "+50", 22: "1UP"}
+    glyphs_3x5 = {
+        "-": ["...", "...", "###", "...", "..."],
+        "+": ["...", ".#.", "###", ".#.", "..."],
+        "0": ["###", "#.#", "#.#", "#.#", "###"],
+        "1": [".#.", "##.", ".#.", ".#.", "###"],
+        "2": ["###", "..#", "###", "#..", "###"],
+        "3": ["###", "..#", "###", "..#", "###"],
+        "4": ["#.#", "#.#", "###", "..#", "..#"],
+        "5": ["###", "#..", "###", "..#", "###"],
+        "U": ["#.#", "#.#", "#.#", "#.#", "###"],
+        "P": ["###", "#.#", "###", "#..", "#.."],
+    }
     popup_storage = max(1, len(used_popups))
     lines.append(f"#define LEVEL_POPUP_COUNT {len(used_popups)}")
     lines.append(f"#define LEVEL_POPUP_STORAGE {popup_storage}")
-    lines.append("static const u8 s_popup_sprites[LEVEL_POPUP_STORAGE][56] = {")
+    lines.append("static const u8 s_popup_sprites[LEVEL_POPUP_STORAGE][60] = {")
     for idx_p, pop_gt in enumerate(used_popups):
-        dos_f = 128 + (pop_gt - 16)
-        w, h, px = sqv_frames[dos_f]
+        label = popup_labels[pop_gt]
         raw = []
-        for y in range(7):
-            m0_pens = []
-            for xm in range(8):
-                p0 = px[y][xm * 2]
-                p1 = px[y][xm * 2 + 1]
-                val = p0 if p0 != 0 else p1
-                m0_pens.append(dos_to_cpc_pen.get(val))
-            for xb in range(4):
+        for y in range(5):
+            m0_pens = [None] * 12
+            for ci, ch in enumerate(label):
+                pat = glyphs_3x5[ch][y]
+                x0 = ci * 4
+                for gx in range(3):
+                    if pat[gx] == "#":
+                        m0_pens[x0 + gx] = 0
+            for xb in range(6):
                 inv_mask, img = encode_pair(m0_pens[xb * 2], m0_pens[xb * 2 + 1])
                 raw.append(inv_mask)
                 raw.append(img)
         hex_str = ", ".join(f"0x{b:02X}" for b in raw)
-        lines.append(f"    {{ {hex_str} }}, // {idx_p}: grab_type {pop_gt} ({popup_labels[pop_gt]})")
+        lines.append(f"    {{ {hex_str} }}, // {idx_p}: grab_type {pop_gt} ({label})")
     if not used_popups:
-        lines.append("    { " + ", ".join(["0"] * 56) + " },")
+        lines.append("    { " + ", ".join(["0"] * 60) + " },")
     lines.append("};")
     lines.append("#endif // LEVEL_PKG_DEFS_ONLY")
     lines.append("")
@@ -731,17 +749,27 @@ def grid_to_strip24(grid12x4):
 
 
 def build_hud_pkg(level_idx, sqv_frames, out_dir=None):
-    bar_pen = {11: 11, 4: 4, 3: 2, 8: 12, 15: 0, 5: 1}
-    inst_uncol_pen = {11: 11, 4: 4, 3: 2, 8: 12, 15: 0}
-    inst_col_pen = {11: 11, 4: 4, 3: 2, 8: 12, 7: 7, 5: 1, 15: 0}
+    pal = LEVEL_PALETTES[level_idx]
+    p_white = pal.index(0x4B)
+    p_pink  = pal.index(0x47)
+    p_blue  = pal.index(0x44)
+    p_black = pal.index(0x54)
+    p_gray  = pal.index(0x40)
+    p_lblue = pal.index(0x5F)
+    p_bred  = pal.index(0x4C)
+    p_dred  = pal.index(0x5C)
+
+    bar_pen = {11: p_black, 4: p_blue, 3: p_gray, 8: p_lblue, 15: p_white, 5: p_pink}
+    inst_uncol_pen = {11: p_black, 4: p_blue, 3: p_gray, 8: p_lblue, 15: p_white}
+    inst_col_pen = {11: p_black, 4: p_blue, 3: p_gray, 8: p_lblue, 7: p_bred, 5: p_pink, 15: p_white, 2: p_pink}
 
     _, _, px124 = sqv_frames[124]
-    bar_rows = [bar_pen.get(px124[y][10], 11) for y in range(12)]
+    bar_rows = [bar_pen.get(px124[y][10], p_black) for y in range(12)]
 
     # 0: bar, 1: cap_l, 2: cap_r
     strip_bar = [[bar_rows[y]] * 4 for y in range(12)]
-    strip_cap_l = [[bar_pen.get(px124[y][xm * 2], 11) for xm in range(4)] for y in range(12)]
-    strip_cap_r = [[bar_pen.get(px124[y][312 + xm * 2], 11) for xm in range(4)] for y in range(12)]
+    strip_cap_l = [[bar_pen.get(px124[y][xm * 2], p_black) for xm in range(4)] for y in range(12)]
+    strip_cap_r = [[bar_pen.get(px124[y][312 + xm * 2], p_black) for xm in range(4)] for y in range(12)]
 
     # 3, 4: Jake icon (#115, 8x12 -> 2 strips of 4x12)
     _, _, px115 = sqv_frames[115]
@@ -751,19 +779,19 @@ def build_hud_pkg(level_idx, sqv_frames, out_dir=None):
         for xm in range(8):
             p0, p1 = px115[y][xm * 2], px115[y][xm * 2 + 1]
             if xm == 0 or xm == 7:
-                pen = bar_rows[y] if (p0 in (3, 4, 11) and p1 in (3, 4, 11)) else 11
+                pen = bar_rows[y] if (p0 in (3, 4, 11) and p1 in (3, 4, 11)) else p_black
             elif 5 in (p0, p1) or 7 in (p0, p1):
-                pen = 1
+                pen = p_pink
             elif 4 in (p0, p1):
-                pen = 4
+                pen = p_blue
             else:
-                pen = 11
+                pen = p_black
             row.append(pen)
         jake_grid.append(row)
 
     # 5 slots col.leccionables (un per nivell): gris DOS #135+i, color DOS #140+i.
-    # Cada icona 8x12 -> 2 tires de 4x12. Indices: slot i -> gris 23+4i,24+4i;
-    # color 25+4i,26+4i (total tires 23..42). Es mantenen 0..22 intactes.
+    # Cada icona 8x12 -> 2 tires de 4x12. Indices: slot i -> gris 19+4i,20+4i;
+    # color 21+4i,22+4i.
     inst_grids = []
     for slot in range(5):
         _, _, px_ioff = sqv_frames[135 + slot]
@@ -774,36 +802,43 @@ def build_hud_pkg(level_idx, sqv_frames, out_dir=None):
             for xm in range(8):
                 p0, p1 = px_ioff[y][xm * 2], px_ioff[y][xm * 2 + 1]
                 val = p0 if p0 != 11 else p1
-                r_off.append(inst_uncol_pen.get(val, 11))
+                r_off.append(inst_uncol_pen.get(val, p_black))
 
                 p0, p1 = px_ion[y][xm * 2], px_ion[y][xm * 2 + 1]
                 val = p0 if p0 != 11 else p1
-                r_on.append(inst_col_pen.get(val, 11))
+                r_on.append(inst_col_pen.get(val, p_black))
             ioff_grid.append(r_off)
             ion_grid.append(r_on)
         inst_grids.append((ioff_grid, ion_grid))
 
-    # 9, 10: Vinyl icon (8x12 -> 2 strips)
+    # 5, 6: Vinyl icon (8x12 -> 2 strips), basat en el tile de disc del nivell (rodó)
+    vinyl_map = {
+        "B": p_black,
+        "4": p_blue,
+        "G": p_gray,
+        "L": p_lblue,
+        "W": p_white,
+    }
     vinyl_ascii = [
         "........",
         "..BBBB..",
-        ".B4BBBB.",
-        "B4BB77BB",
-        "BBB7007B",
-        "BB70BB07",
-        "BB70BB07",
-        "BBB7007B",
-        "BBBB77B4",
+        ".B4GBBB.",
+        ".BB4BBB.",
+        "BBGLLBBB",
+        "B4BWWBBB",
+        "BBBWWBBB",
+        "BBBLLGBB",
+        ".BBB4BB.",
         ".BBBB4B.",
         "..BBBB..",
         "........",
     ]
     vinyl_grid = [
-        [bar_rows[y] if ch == "." else int(ch, 16) for ch in vinyl_ascii[y]]
+        [bar_rows[y] if ch == "." else vinyl_map[ch] for ch in vinyl_ascii[y]]
         for y in range(12)
     ]
 
-    # 11, 12: Heart icon (#120, 8x12 -> 2 strips)
+    # 7, 8: Heart icon (#120, 8x12 -> 2 strips)
     _, _, px120 = sqv_frames[120]
     heart_grid = []
     for y in range(12):
@@ -811,21 +846,21 @@ def build_hud_pkg(level_idx, sqv_frames, out_dir=None):
         for xm in range(8):
             p0, p1 = px120[y][xm * 2], px120[y][xm * 2 + 1]
             if y in (3, 4) and xm == 2:
-                pen = 0
+                pen = p_white
             elif 15 in (p0, p1) and 1 < y < 9 and 0 < xm < 6:
-                pen = 7
+                pen = p_bred
             elif 5 in (p0, p1):
-                pen = 1
+                pen = p_pink
             elif 7 in (p0, p1):
-                pen = 13
+                pen = p_dred
             elif 11 in (p0, p1):
-                pen = 11
+                pen = p_black
             else:
                 pen = bar_rows[y]
             row.append(pen)
         heart_grid.append(row)
 
-    # 13..22: Digits 0..9 (4x12 each)
+    # 9..18: Digits 0..9 (4x12 cada un): blanc nítid 3x7 sobre caixa negra sense ombra
     digits_ascii = [
         ["111", "101", "101", "101", "101", "101", "111"],
         ["010", "110", "010", "010", "010", "010", "111"],
@@ -844,13 +879,15 @@ def build_hud_pkg(level_idx, sqv_frames, out_dir=None):
         d_grid = []
         for y in range(12):
             row = []
-            gy = y - 2
             for xm in range(4):
-                pen = bar_rows[y]
-                if 0 <= gy < 7 and xm < 3 and g[gy][xm] == "1":
-                    pen = 11
-                elif 0 <= gy - 1 < 7 and 0 <= xm - 1 < 3 and g[gy - 1][xm - 1] == "1":
-                    pen = 4
+                if y < 2 or y > 9:
+                    pen = bar_rows[y]
+                else:
+                    gy = y - 2
+                    if 0 <= gy < 7 and xm < 3 and g[gy][xm] == "1":
+                        pen = p_white
+                    else:
+                        pen = p_black
                 row.append(pen)
             d_grid.append(row)
         digit_strips.append(grid_to_strip24(d_grid))

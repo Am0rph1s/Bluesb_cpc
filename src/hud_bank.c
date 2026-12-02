@@ -71,8 +71,8 @@ static void hud_set_vinyl_digits(u8 val) {
         val = (u8)(val - 10);
         tens++;
     }
-    s_hud_layout[21] = tens;
-    s_hud_layout[22] = (u8)(9 + val);
+    s_hud_layout[23] = tens;
+    s_hud_layout[24] = (u8)(9 + val);
 }
 
 static void hud_blit_columns(void) __naked {
@@ -116,15 +116,15 @@ static void hud_blit_columns(void) __naked {
 
         ; --- Row 20 (ra=0..7) ---
         ld   de, (_s_cur_off20)
-        call hb_blit_ff2$    ; ra=0..1 (0xFF)
+        call hb_blit_ff2$    ; ra=0..1 (0xCF, pen 11 negre)
         call hb_blit6$       ; ra=2..7 (6 linies grafics)
 
         ; --- Row 21 (ra=0..7) ---
         ld   de, (_s_cur_off21)
         call hb_blit6$       ; ra=0..5 (6 linies grafics)
-        call hb_blit_ff$     ; ra=6 (0xFF)
-        ; ra=7 (0xFF)
-        ld   a, #0xFF
+        call hb_blit_ff$     ; ra=6 (0xCF, pen 11 negre)
+        ; ra=7 (0xCF, pen 11 negre)
+        ld   a, #0xCF
         ld   (de), a
         inc  e
         ld   (de), a
@@ -149,7 +149,7 @@ static void hud_blit_columns(void) __naked {
     hb_blit_ff2$:
         call hb_blit_ff$
     hb_blit_ff$:
-        ld   a, #0xFF
+        ld   a, #0xCF
         ld   (de), a
         inc  e
         ld   (de), a
@@ -197,8 +197,8 @@ void hud_init_b(void) {
     s_hud_layout[0]  = 1;
     s_hud_layout[1]  = 3;
     s_hud_layout[2]  = 4;
-    s_hud_layout[18] = 5;
-    s_hud_layout[19] = 6;
+    s_hud_layout[20] = 5;
+    s_hud_layout[21] = 6;
     s_hud_layout[39] = 2;
     s_hud_sig[0] = s_hud_sig[1] = 0xFFFF;
     s_hud_vram_start[0] = s_hud_vram_start[1] = 0xFFFF;
@@ -242,7 +242,7 @@ void hud_render_b(void) {
     // es 0, s'hereten colors dels nivells anteriors via s_lv.level_id.
     {
         u8 colored = g_has_instrument ? g_has_instrument : s_lv.level_id;
-        p = &s_hud_layout[24];
+        p = &s_hud_layout[29];
         for (i = 0; i < 5; i++) {
             u8 sb = (u8)(19 + (i << 2) + ((i < colored) ? 2 : 0));
             *p++ = sb;
@@ -333,11 +333,13 @@ void gameover_banner_b(void) __naked {
 // i dany de premsa op11 (vy==0 -> special_anim=18, s_dazed_timer=20).
 void acid_hurt_b(void) {
     i16 vy = (i16)bc_a;
+    i16 vx = (i16)bc_b;
     if (s_invuln_timer || s_dying_timer) return;
     if (g_hearts_count > 0) g_hearts_count--;
     s_invuln_timer = 75;
     if (vy) {
         s_vy = vy;
+        if (vx) s_vx = vx;
         s_on_ground = 0;
     } else if (g_hearts_count > 0 && s_climb_prev != 2) {
         s_dazed_timer = 20;

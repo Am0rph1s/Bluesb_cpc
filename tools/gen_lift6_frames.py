@@ -18,28 +18,32 @@ SQV = os.path.join(PROJ, "assets", "bbdata", "ENEMI6.SQV")
 OUT_BIN = os.path.join(PROJ, "assets", "bbdata", "LIFT6.BIN")
 
 
-def convert_frame(frame):
-    width, height, pixels = frame
-    if width != 32 or height != 14:
-        raise ValueError("Unexpected lift frame size: %dx%d" % (width, height))
+# Grid explicit 16x14 Mode 0 fidel a ENEMI6.SQV[14] amb la paleta real de L6:
+#   0=Bright White, 4=Blue, 7=Pastel Cyan, 8=Cyan, 11=Black, None=transparent.
+L6_LIFT_GRID = [
+    [None] + [11] * 14 + [None],
+    [11] + [0] * 14 + [11],
+    [11] + [7] * 14 + [11],
+    [11, 8, 0, 8, 8, 8, 0, 8, 8, 0, 8, 8, 8, 0, 8, 11],
+    [11, 8, 11, 8, 8, 8, 11, 8, 8, 11, 8, 8, 8, 11, 8, 11],
+    [11, 8, 7, 8, 8, 8, 7, 8, 8, 7, 8, 8, 8, 7, 8, 11],
+    [11] + [7] * 14 + [11],
+    [11] + [4] * 14 + [11],
+] + [[None, 11, 8, 11, 8, 11, 8, 11, 11, 8, 11, 8, 11, 8, 11, None] for _ in range(6)]
 
+
+def build_lift_frame():
     data = bytearray()
-    for y in range(height):
-        row = pixels[y][0::2]
+    for row in L6_LIFT_GRID:
+        assert len(row) == 16
         for bx in range(8):
-            left = row[bx * 2]
-            right = row[bx * 2 + 1]
-            pen_l = None if left == 0 else dos_to_cpc_pen.get(left, 0)
-            pen_r = None if right == 0 else dos_to_cpc_pen.get(right, 0)
-            inv_mask, image = encode_pair(pen_l, pen_r)
+            inv_mask, image = encode_pair(row[bx * 2], row[bx * 2 + 1])
             data.extend((inv_mask, image))
     return bytes(data)
 
 
 def main():
-    frames = load_sqv_frames(SQV, reverse=False)
-    # Frame 14 is the stage elevator
-    bin_data = convert_frame(frames[14])
+    bin_data = build_lift_frame()
     assert len(bin_data) == 224, len(bin_data)
     with open(OUT_BIN, "wb") as f:
         f.write(bin_data)

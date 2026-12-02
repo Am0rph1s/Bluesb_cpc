@@ -905,20 +905,36 @@ ifs_check_op$:
     jr      nz, ifs_ret_0$
 
     ;; vy >= 0:
-    ;; if (op == 14 || op == 15 || op == 22) return !crouch;
+    ;; if (op == 14 || op == 22) return !crouch;
+    ;; if (op == 15) return crouch ? 0 : 4; (només centre c_mid2, 1:1 DOS tiles.c:279/608)
     cp      #14
     jr      z, ifs_not_crouch$
     cp      #15
-    jr      z, ifs_not_crouch$
+    jr      z, ifs_ladder_not_crouch$
+    cp      #16
+    jr      z, ifs_ladder_not_crouch$
     cp      #22
     jr      z, ifs_not_crouch$
-    ;; if (op == 30) return 1; (op 32..39 son rampes diagonals gestionades per moving_bank)
+    ;; if (op == 8 || op == 9 || op == 11 || op == 30) return 1; (op 32..39 son rampes diagonals gestionades per moving_bank)
+    cp      #8
+    jr      z, ifs_ret_1$
+    cp      #9
+    jr      z, ifs_ret_1$
+    cp      #11
+    jr      z, ifs_ret_1$
     cp      #30
     jr      z, ifs_ret_1$
 ifs_check_24$:
     cp      #24
     jr      nz, ifs_ret_0$
     ld      a, #2
+    ret
+
+ifs_ladder_not_crouch$:
+    ld      a, c
+    or      a
+    jr      nz, ifs_ret_0$
+    ld      a, #4
     ret
 
 ifs_not_crouch$:
@@ -944,7 +960,7 @@ ifs_ret_vy_ge0$:
 ;; ============================================================
 _anim_init_c5::
     ld      hl, #_s_anim_pos
-    ld      b, #16
+    ld      b, #24
     xor     a
 ai_clr$:
     ld      (hl), a

@@ -24,31 +24,39 @@ OUT = os.path.join(PROJ, "src", "elevator_frames.h")
 OUT_BIN = os.path.join(PROJ, "assets", "bbdata", "ELEV.BIN")
 
 
-def convert_frame(frame):
-    width, height, pixels = frame
-    if width != 32 or height != 14:
-        raise ValueError("Unexpected lift frame size: %dx%d" % (width, height))
+# Grid explicit 16x14 Mode 0 fidel a ENEMI1.SQV[0] amb la paleta real de L1:
+#   0=Bright White, 2=Gray, 4=Blue, 5=Pastel Yellow, 6=Pastel Cyan,
+#   8=Sky Blue, 11=Black, 13=Red, None=transparent.
+L1_ELEV_GRID = [
+    [None] + [11] * 14 + [None],
+    [11] + [0] * 14 + [11],
+    [11] + [6] * 14 + [11],
+    [11] + [2] * 14 + [11],
+    [11, 5, 5, 11, 11, 5, 5, 11, 11, 5, 5, 11, 11, 5, 5, 11],
+    [11, 11, 5, 5, 11, 11, 5, 5, 11, 11, 5, 5, 11, 11, 5, 11],
+    [11, 11, 0, 5, 11, 11, 0, 5, 11, 11, 0, 5, 11, 11, 0, 11],
+    [11] * 16,
+    [11, 4, 11, 4, 11, 4, 11, 13, 13, 11, 4, 11, 4, 11, 4, 11],
+    [11, 8, 11, 8, 11, 8, 11, 13, 13, 11, 8, 11, 8, 11, 8, 11],
+    [11, 6, 11, 6, 11, 6, 11, 0, 0, 11, 6, 11, 6, 11, 6, 11],
+    [11, 6, 11, 6, 11, 6, 11, 6, 6, 11, 6, 11, 6, 11, 6, 11],
+    [11, 8, 11, 8, 11, 8, 11, 13, 13, 11, 8, 11, 8, 11, 8, 11],
+    [11, 4, 11, 4, 11, 4, 11, 13, 13, 11, 4, 11, 4, 11, 4, 11],
+]
 
+
+def build_lift_frame():
     data = bytearray()
-    for y in range(height):
-        # Original 320-pixel art is halved horizontally for CPC Mode 0.
-        row = pixels[y][0::2]
+    for row in L1_ELEV_GRID:
+        assert len(row) == 16
         for bx in range(8):
-            left = row[bx * 2]
-            right = row[bx * 2 + 1]
-            # Només el pen 0 és transparent (com fa l'exportador d'enemics
-            # per al mateix fitxer). El pen 11 és un color VISIBLE en aquest
-            # sprite: marcar-lo transparent esborrava mitja banda del motor.
-            pen_l = None if left == 0 else dos_to_cpc_pen.get(left, 0)
-            pen_r = None if right == 0 else dos_to_cpc_pen.get(right, 0)
-            inv_mask, image = encode_pair(pen_l, pen_r)
+            inv_mask, image = encode_pair(row[bx * 2], row[bx * 2 + 1])
             data.extend((inv_mask, image))
     return bytes(data)
 
 
 def main():
-    frames = load_sqv_frames(SQV, reverse=False)
-    converted = [convert_frame(frames[0])]          # criteri Amiga: 1 sol frame
+    converted = [build_lift_frame()]          # criteri Amiga: 1 sol frame
     lines = [
         "#ifndef ELEVATOR_FRAMES_H",
         "#define ELEVATOR_FRAMES_H",

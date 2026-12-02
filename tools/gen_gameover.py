@@ -1,15 +1,8 @@
 #!/usr/bin/env python3
 """
-gen_gameover.py - Genera assets/bbdata/GAMEOVER.BIN a partir del frame 127 de SPRITE.SQV (DOS).
-Extreu la pancarta 'GAME OVER' (160x34 VGA), aplica downsampling intel·ligent 2:1 a Mode 0 (80x34 px = 40x34 B = 1360 B)
-amb la paleta exacta de Mode 0 del joc:
-- Vermell brillant: Pen 7 (0x4C)
-- Blanc: Pen 0 (0x4B)
-- Negre: Pen 11 (0x54)
-- Blau cel (fons): Pen 8 (0x57)
-- Gris: Pen 2 (0x40)
-- Blau pastel: Pen 12 (0x5F)
-- Vermell fosc: Pen 13 (0x5C)
+gen_gameover.py - Genera els banners GAMEOVER per nivell (assets/bbdata/GAMEOVER_<n>.BIN)
+a partir del frame 127 de SPRITE.SQV (DOS/Amiga), convertit 2:1 a Mode 0 (80x34 px = 1360 B)
+fidel a la paleta d'Amiga i remapejat als pens reals de cada un dels 6 nivells.
 """
 import os
 import sys
@@ -17,32 +10,61 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 PROJ = os.path.dirname(HERE)
 sys.path.insert(0, HERE)
-from bbdata.sprites import load_sqv_frames
+from bbdata.sprites import load_sqv_frames  # noqa: E402
+from pack_level import LEVEL_PALETTES       # noqa: E402
 
 SQV = os.path.join(PROJ, "assets", "bbdata", "SPRITE.SQV")
 OUT = os.path.join(PROJ, "assets", "bbdata", "GAMEOVER.BIN")
 
-dos_to_cpc = {
-    0: 11,   # black
-    4: 7,    # bright red
-    15: 0,   # white
-    8: 11,   # black / dark outline
-    7: 2,    # grey
-    5: 13,   # purple / dark red stripe
-    3: 12,   # pastel blue
-    11: 8,   # sky blue background
+# Rols de color d'Amiga (L1 _colors_data[0]) ordenats per prioritat dins cada nivell:
+#   K = negre fons, W = blanc brillant, B = blau fosc, P = rosa/salmo,
+#   C = blau cel/cian, L = blau/cian clar, Y = groc/crema, G = gris/clar
+ROLE_PREFS = {
+    "K": [0x54],
+    "W": [0x4B],
+    "B": [0x44],
+    "P": [0x47],
+    "C": [0x57, 0x46],
+    "L": [0x5B, 0x5F, 0x57],
+    "Y": [0x43, 0x5E, 0x40],
+    "G": [0x40, 0x5F, 0x57],
 }
 
-def pair_smart(c0, c1):
-    p0 = dos_to_cpc.get(c0, 11)
-    p1 = dos_to_cpc.get(c1, 11)
-    if p0 == p1: return p0
-    if p0 == 7 or p1 == 7: return 7
-    if p0 == 0 or p1 == 0: return 0
-    if (p0 == 11 and p1 in (8, 12, 13)) or (p1 == 11 and p0 in (8, 12, 13)): return 11
-    if p0 == 2 or p1 == 2: return 2
-    if p0 == 13 or p1 == 13: return 13
-    return p0
+
+def find_level_pens(level_idx):
+    pal = LEVEL_PALETTES[level_idx]
+    pens = {}
+    for role, prefs in ROLE_PREFS.items():
+        pens[role] = 0
+        for hw in prefs:
+            if hw in pal:
+                pens[role] = pal.index(hw)
+                break
+    return pens
+
+
+def pair_amiga(c0, c1, x, y):
+    s = {c0, c1}
+    if c0 == 4 or c1 == 4:
+        if 8 in s:
+            return "B" if ((x + y) & 1) == 0 else "C"
+        return "B"
+    if c0 == 8 or c1 == 8:
+        if 15 in s:
+            return "L"
+        return "C"
+    if c0 == 15 and c1 == 15:
+        return "W"
+    if 15 in s and (0 in s or 11 in s):
+        return "W"
+    if 7 in s:
+        return "P"
+    if 5 in s:
+        return "Y"
+    if 3 in s:
+        return "G"
+    return "K"
+
 
 def pack_mode0_byte(p0, p1):
     return (((p0 & 1) << 7) |
@@ -54,23 +76,36 @@ def pack_mode0_byte(p0, p1):
             (((p0 >> 3) & 1) << 1) |
             ((p1 >> 3) & 1))
 
-def generate_gameover():
+
+def generate_gameover(level_idx=None):
     frames = load_sqv_frames(SQV)
     w, h, px = frames[127]
     assert w == 160 and h == 34, (w, h)
 
-    raw_bytes = bytearray()
-    for y in range(34):
-        for x in range(0, 80, 2):
-            p0 = pair_smart(px[y][x*2], px[y][x*2 + 1])
-            p1 = pair_smart(px[y][(x+1)*2], px[y][(x+1)*2 + 1])
-            raw_bytes.append(pack_mode0_byte(p0, p1))
+    roles = [[pair_amiga(px[y][x * 2], px[y][x * 2 + 1], x, y)
+              for x in range(80)] for y in range(34)]
 
-    assert len(raw_bytes) == 40 * 34
+    targets = range(6) if level_idx is None else (level_idx,)
+    last_out = OUT
     os.makedirs(os.path.dirname(OUT), exist_ok=True)
-    open(OUT, "wb").write(raw_bytes)
-    print(f"GAMEOVER: {len(raw_bytes)} bytes generats a {OUT}")
-    return OUT
+    for lid in targets:
+        pens = find_level_pens(lid)
+        raw_bytes = bytearray()
+        for y in range(34):
+            row = roles[y]
+            for x in range(0, 80, 2):
+                p0 = pens[row[x]]
+                p1 = pens[row[x + 1]]
+                raw_bytes.append(pack_mode0_byte(p0, p1))
+        assert len(raw_bytes) == 40 * 34
+        out_n = os.path.join(PROJ, "assets", "bbdata", "GAMEOVER_%d.BIN" % lid)
+        open(out_n, "wb").write(raw_bytes)
+        if lid == 0:
+            open(OUT, "wb").write(raw_bytes)
+        last_out = out_n
+        print(f"GAMEOVER_{lid}: {len(raw_bytes)} bytes generats a {out_n}")
+    return last_out
+
 
 if __name__ == "__main__":
     generate_gameover()

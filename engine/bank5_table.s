@@ -281,13 +281,13 @@ _moving_bank_popup_restore::
     ld      hl, #_s_popup_bg
     dec     c
     jr      nz, 1$
-    ld      de, #28
+    ld      de, #30
     add     hl, de
 1$:
     ld      (_g_moving_background), hl
-    ld      a, #4
+    ld      a, #6
     ld      (_g_moving_span), a
-    ld      a, #7
+    ld      a, #5
     ld      (_g_moving_rows), a
     jp      _moving_restore_box
 

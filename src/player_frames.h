@@ -25,9 +25,9 @@
 // 14 ( 6720): crate_walk3
 // 15 ( 7200): crate_walk4
 // 16 ( 7680): crate_walk5
-// 17 ( 8160): crate_lift
-// 18 ( 8640): crate_throw
-// 19 ( 9120): crate_push
+// 17 ( 8160): pipe_spin1
+// 18 ( 8640): pipe_spin2
+// 19 ( 9120): pipe_spin3
 // 20 ( 9600): carry_float
 // 21 (10080): swim_idle
 // 22 (10560): swim_stroke1

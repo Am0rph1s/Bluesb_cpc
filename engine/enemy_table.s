@@ -528,7 +528,7 @@ _en2_hit_box_fast::
 hb_loop$:
     ld      a, 10(ix)
     or      a
-    jr      nz, hb_next$
+    jp      nz, hb_next$
 
     ;; (u16)(e->x - xmin) < xw
     ld      l, 0(ix)
@@ -563,7 +563,13 @@ hb_loop$:
     ld      a, 4(iy)
     cp      #24
     jr      z, hb_top22$
+    cp      #29
+    jr      z, hb_top22$
+    cp      #30
+    jr      z, hb_top22$
     cp      #25
+    jr      z, hb_top14$
+    cp      #28
     jr      z, hb_top14$
     cp      #19
     jr      z, hb_have_top$

@@ -266,7 +266,7 @@ static void enter_door(u8 dst_col, u8 dst_row) {
         s_scrolling_locked = 0;
 
         if (cam_col < 0) cam_col = 0;
-        if (cam_col > (i16)s_lv.cam_max_x4) cam_col = (i16)s_lv.cam_max_x4;
+        if (cam_col > (i16)(s_lv.map_w - 20)) cam_col = (i16)(s_lv.map_w - 20);
         g_cam_x4 = (u16)(cam_col << 1);
 
         if (cam_r < 0) cam_r = 0;
@@ -713,6 +713,9 @@ static u8 select_player_anim(u8 climbing, i8 move, u8 jump, u8 crouch, i16 bsy) 
         s_anim_timer = 0;
         return s_on_ground ? 25 : 21;
     }
+    if (climbing == 4) {
+        return (u8)(17 + anim_step(2, 3));
+    }
     if (s_carry_kind == 2 && !s_carry_state) {
         return 20;
     }
@@ -762,37 +765,6 @@ static i16 s_ps_px, s_ps_py, s_ps_evx, s_ps_prev_feet, s_ps_curr_feet, s_ps_elev
 static u16 s_ps_prev_head, s_ps_c_mid1, s_ps_c_mid2, s_ps_feet_row, s_ps_head_row, s_ps_top_row, s_ps_col;
 static u8  s_ps_climbing, s_ps_jump, s_ps_crouch, s_ps_landed;
 
-static u8  s_crb_r, s_crb_prev, s_crb_t, s_crb_last;
-static u16 s_crb_off;
-
-static void check_room_bonus(u8 col, u8 feet_row) {
-    if (col >= s_lv.room_total_cols) return;
-    s_crb_last = (u8)(s_lv.room_row0 + s_lv.room_rows);
-    for (s_crb_r = feet_row; s_crb_r >= (feet_row - 2) && s_crb_r >= s_lv.room_row0; s_crb_r--) {
-        if (s_crb_r >= s_crb_last) continue;
-        s_crb_off = (u16)(s_lv.room_rowoff[s_crb_r - s_lv.room_row0] + col);
-        s_crb_prev = bank_set(0xC5);
-        s_crb_t = ((const u8*)(u16)s_lv.rooms_off)[s_crb_off];
-        if (s_crb_t == s_lv.tile_vinyl) {
-            if (g_vinyls_count < 99) g_vinyls_count++;
-        } else if (s_crb_t == s_lv.tile_instr) {
-            g_has_instrument = (u8)(s_lv.level_id + 1);
-        } else {
-            bank_restore(s_crb_prev);
-            continue;
-        }
-        ((u8*)(u16)s_lv.rooms_off)[s_crb_off] = s_lv.tile_empty;
-        bank_restore(s_crb_prev);
-        if (s_rep_n < 8) {
-            s_rep_col[s_rep_n] = col;
-            s_rep_row[s_rep_n] = s_crb_r;
-            s_rep_tile[s_rep_n] = s_lv.tile_empty;
-            s_rep_pages[s_rep_n] = 3;
-            s_rep_n++;
-        }
-    }
-}
-
 static void player_physics_step(i16 belt_push, u8 climbing, u8 jump, u8 crouch) {
     s_ps_climbing = climbing;
     s_ps_jump = jump;
@@ -830,7 +802,7 @@ static void player_physics_step(i16 belt_push, u8 climbing, u8 jump, u8 crouch) 
             fl = tile_flags(s_ps_col, s_ps_feet_row);
             if (!s_ps_crouch) {
                 if (s_ps_head_row != s_ps_feet_row) fl |= tile_flags(s_ps_col, s_ps_head_row);
-                fl |= tile_flags(s_ps_col, s_ps_top_row);
+                if (s_ps_climbing != 4) fl |= tile_flags(s_ps_col, s_ps_top_row);
             }
             if (fl & 1) {
                 s_vx = 0;
@@ -844,7 +816,7 @@ static void player_physics_step(i16 belt_push, u8 climbing, u8 jump, u8 crouch) 
             fl = tile_flags(s_ps_col, s_ps_feet_row);
             if (!s_ps_crouch) {
                 if (s_ps_head_row != s_ps_feet_row) fl |= tile_flags(s_ps_col, s_ps_head_row);
-                fl |= tile_flags(s_ps_col, s_ps_top_row);
+                if (s_ps_climbing != 4) fl |= tile_flags(s_ps_col, s_ps_top_row);
             }
             if (fl & 2) {
                 s_vx = 0;
@@ -863,9 +835,8 @@ static void player_physics_step(i16 belt_push, u8 climbing, u8 jump, u8 crouch) 
 
     // --- Moviment vertical i gravetat ---
     {
-        u8 h_off = s_ps_crouch ? 13 : 0;
         s_ps_prev_feet = (i16)(s_ps_py + PH);
-        s_ps_prev_head = (u16)((s_ps_py + h_off) >> 4);
+        s_ps_prev_head = (s_ps_py >= 3) ? (u16)(((s_ps_py + 29) >> 4) - 2) : 0;
         if (!s_ps_climbing) {
             if (s_carry_kind == 2 && !s_carry_state) {
                 s_vy = -8;
@@ -932,8 +903,8 @@ static void player_physics_step(i16 belt_push, u8 climbing, u8 jump, u8 crouch) 
                         i16 surf = (i16)(s_ps_feet_row << 4);
                         if (s_ps_prev_feet <= surf && s_ps_curr_feet >= surf) {
                             u8 s = is_floor_solid(s_ps_c_mid1, s_ps_feet_row, s_vy, s_ps_crouch);
-                            if (s_ps_c_mid2 != s_ps_c_mid1) {
-                                s |= is_floor_solid(s_ps_c_mid2, s_ps_feet_row, s_vy, s_ps_crouch);
+                            if (s_ps_climbing != 4 && s_ps_c_mid2 != s_ps_c_mid1) {
+                                s = (u8)((s & 3) | is_floor_solid(s_ps_c_mid2, s_ps_feet_row, s_vy, s_ps_crouch));
                             }
                             if (s) {
                                 s_ps_py = (i16)(surf - PH);
@@ -959,7 +930,7 @@ static void player_physics_step(i16 belt_push, u8 climbing, u8 jump, u8 crouch) 
             } else if (s_vy < 0) {
                 u16 r = s_ps_prev_head;
                 u8 n = 0;
-                s_ps_head_row = (u16)((s_ps_py + h_off) >> 4);
+                s_ps_head_row = (s_ps_py >= 3) ? (u16)(((s_ps_py + 29) >> 4) - 2) : 0;
                 while (r >= s_ps_head_row && n < 4) {
                     if (is_ceiling_solid(s_ps_c_mid1, r)) {
                         s_ps_head_row = r;
@@ -969,7 +940,9 @@ static void player_physics_step(i16 belt_push, u8 climbing, u8 jump, u8 crouch) 
                     r--; n++;
                 }
                 if (is_ceiling_solid(s_ps_c_mid1, s_ps_head_row)) {
-                    s_ps_py = (i16)(((s_ps_head_row + 1) << 4) - h_off);
+                    i16 snap_py = (i16)(((s_ps_head_row + 1) << 4) + 2);
+                    i16 prev_py = (i16)(s_ps_prev_feet - PH);
+                    s_ps_py = (snap_py > prev_py) ? prev_py : snap_py;
                     s_py8 = (i16)(s_ps_py * SUB);
                     s_vy = 0;
                 }
@@ -977,9 +950,6 @@ static void player_physics_step(i16 belt_push, u8 climbing, u8 jump, u8 crouch) 
                 s_ground_elevator = -1;
             }
         }
-    }
-    if (s_in_room) {
-        check_room_bonus((u8)(((s_px8 >> 3) + 8) >> 3), (u8)(((s_py8 >> 3) + 28) >> 4));
     }
 }
 
@@ -1221,6 +1191,8 @@ static void draw_gameover_banner(u8 page) {
 // FRONT.BIN abans de tornar-lo a cridar (game over o nivell completat).
 static void load_front_bank(void) {
     u8 ok = 0, t;
+    fdc_motor_off();
+    fdc_set_stay_on(1);
     for (t = 0; t < 3 && !ok; t++) {
         if (!fdc_load_file(0xC0, &g_file_front, 0xC4, (void*)0x4000)) continue;
         ok = 1;
@@ -1297,6 +1269,7 @@ void main(void) {
     s_vx = 0; s_vy = 0;
     s_on_ground = 1; g_face = 0;
     s_jump_prev = 0; s_climb_prev = 0;
+    s_crouch_hold = 0; s_in_room = 0; s_scrolling_locked = 0;
     s_carry_kind = 0; s_grab_prev = 0;
     s_carry_state = 0; s_carry_drawn[0] = 0; s_carry_drawn[1] = 0;
     s_anim_idx = 0; s_anim_timer = 0;
@@ -1466,13 +1439,28 @@ void main(void) {
 
         if (s_on_ground && s_ground_elevator >= 0) {
             MovingElevator* e = &g_mag_elevators[(u8)s_ground_elevator];
+            i16 hw = (s_lv.level_id == 4) ? SCAFFOLD_HALF_W : ELEVATOR_HALF_W;
             s_ps_px = (i16)(s_px8 >> 3);
-            if (s_ps_px + 8 >= e->center_x - ELEVATOR_HALF_W &&
-                s_ps_px + 5 <= e->center_x + ELEVATOR_HALF_W) {
+            if (s_ps_px + 8 > e->center_x - hw &&
+                s_ps_px + 8 < e->center_x + hw) {
                 i16 next_py = (i16)((s_py8 + e->delta_y * SUB) >> 3);
-                s_ps_head_row = (u16)(next_py >> 4);
-                s_ps_col = (u16)((s_ps_px + 5) >> 3);
-                if (e->delta_y < 0 && is_ceiling_solid(s_ps_col, s_ps_head_row)) {
+                u16 c_l = (u16)((s_ps_px + 4) >> 3);
+                u16 c_r = (u16)((s_ps_px + 11) >> 3);
+                u8 blocked = 0;
+                if (e->delta_y < 0) {
+                    s_ps_head_row = (u16)(next_py >> 4);
+                    if (is_ceiling_solid(c_l, s_ps_head_row) ||
+                        (c_r != c_l && is_ceiling_solid(c_r, s_ps_head_row))) {
+                        blocked = 1;
+                    }
+                } else if (e->delta_y > 0) {
+                    s_ps_feet_row = (u16)((next_py + PH - 1) >> 4);
+                    if ((tile_flags(c_l, s_ps_feet_row) & 2) ||
+                        (c_r != c_l && (tile_flags(c_r, s_ps_feet_row) & 1))) {
+                        blocked = 1;
+                    }
+                }
+                if (blocked) {
                     s_ground_elevator = -1;
                     s_on_ground = 0;
                 } else {
@@ -1666,6 +1654,7 @@ void main(void) {
                 }
                 mus_stop();
                 g_mus_hold = 1;
+                g_mus_ready = 0;
                 palette_black();
                 crtc_set_display_start(0x3000);
                 load_front_bank();

@@ -129,8 +129,8 @@ extern void zx0_decompress(const void* src, void* dst);
 // ============================================================
 #define ENEMY_CELLS        16
 #define ENEMY_CELL_SIZE    512
-#define SHOOT_CYCLE_FRAMES 24   // cicle complet 1:1 DOS (48 bucles DOS = 24 frames CPC @ 25 Hz)
-#define AIM_FRAMES         12   // duracio de la pose de tret (~0,5 s a 25 Hz)
+#define SHOOT_CYCLE_FRAMES 28   // cicle complet 1:1 DOS (31 bucles DOS @30fps = ~28 frames @25Hz)
+#define AIM_FRAMES         24   // wind-up de tret 1:1 DOS (12 frames = ~0,48 s fins l'alliberament)
 #define ENEMY_CELL_TABLE   ((const u8*)0x4000)
 // M1 v7: 6 slots (0x4C00..0x57FF). Un shooter sol ja usa 4 claus
 // (2 walk + aim + projectil); amb un altre enemic visible son 5-6 i la
@@ -204,6 +204,21 @@ found:
 
 
 
+void en2_room_exit(void);
+
+static const u8 s_proj_spec[9][7] = {
+    /* key, kind, ht, off, dy, cell, src_off */
+    { 250, 26,  9, 13,  6, 14, 8 }, // L3 bazuka (kind 26)
+    {  10, 27,  7, 13, 25, 15, 0 }, // L3 presidiari (throw_cell 10)
+    { 251,  4,  6, 13,  8, 13, 4 }, // policia (kind 4)
+    {   5,  9,  7, 23, 16, 13, 2 }, // L5 cambrera (throw_cell 5)
+    {  12, 21,  7,  0,  8, 13, 4 }, // L2 pistola pneumatica (throw_cell 12)
+    {   6, 13,  9,  7,  5, 13, 4 }, // L2 mecanic (throw_cell 6)
+    {   9, 14, 11, 16,  3, 13, 4 }, // L2 obrer (throw_cell 9)
+    {   8, 17,  8,  4,  6, 13, 4 }, // L5 hippie (throw_cell 8)
+    {   0,  9, 11, 19,  8, 13, 4 }, // defecte: L1 cambrera
+};
+
 void en2_init(void) {
     u8 i;
     Enemy* e = s_enemies;
@@ -225,18 +240,12 @@ void en2_init(void) {
         e->tick = 0;
         e->shoot_timer = 0;
         e->dead = 0;
-        e->slot[0] = -1;
-        e->slot[1] = -1;
     }
-    for (i = 0; i < BG_SLOTS; i++) s_bg_owner[i] = -1;
-    s_proj.kind = 0;
     s_proj.cooldown = 0;
     s_proj.cell = 13;
     s_proj.dir = 8;
     s_proj.src_off = 4;
-    
-    s_proj.drawn_row_count[0] = 0;
-    s_proj.drawn_row_count[1] = 0;
+    en2_room_exit();
 }
 
 // Y: gravetat + snap al terra (mateix que en Jake, alcada 32). Retorna la
@@ -253,16 +262,20 @@ static i16 en2_fall(Enemy* e, i16 y, u8 kind) {
         y = (i16)(e->y8 >> 3);
         feet = (i16)(y + ENEMY_HT);
         trow = (u8)(feet >> 4);
-        if (trow < s_lv.map_h) {
+        if (e->vy >= 0 && trow < s_lv.map_h) {
             // Columna del CENTRE (xpos16 a DOS), no les del cos.
             u16 cc = (u16)((e->x + 8) >> 3);
             i16 surf = (i16)(trow << 4);
             if (is_floor_solid(cc, trow, 0, 0) &&
-                prev_feet <= (surf + 8) && feet >= surf) {
+                prev_feet <= surf && feet >= surf) {
                 e->y8 = (i16)((surf - ENEMY_HT) << 3);
                 if (kind == 25) {
                     // 1:1 DOS object_func_op18: yfriction = 2 (hop continu)
-                    e->vy = -16;
+                    e->vy = -32;
+                    e->on_ground = 0;
+                } else if (kind == 28 || kind == 29) {
+                    // 1:1 DOS object_func_op12 (T27/T29/T31): yfriction = 8 (~18-20 px d'alçada, a l'abast de la caixa)
+                    e->vy = -96;
                     e->on_ground = 0;
                 } else {
                     e->vy = 0;
@@ -296,8 +309,8 @@ void en2_update(void) {
     g_en_act_ymin8 = (i16)((g_en_view_y - 132) << 3);
 
     for (i = 0; i < ENEMY_N; i++, e++, sp++) {
-        if ((u16)(sp->x - g_en_act_xmin) > 300 ||
-            (u16)(sp->y8 - g_en_act_ymin8) > (450 << 3))
+        if ((u16)(e->x - g_en_act_xmin) > 300 ||
+            (u16)(e->y8 - g_en_act_ymin8) > (450 << 3))
             continue;
 
         // M1 v6: marca si aquest enemic trepitja la caixa del Jake.
@@ -326,32 +339,29 @@ void en2_update(void) {
         u8 in_range = 0;
         if (sp->kind == 4 || sp->kind == 17 || sp->kind == 21 || sp->kind == 23 || sp->kind == 26) {
             // 1:1 DOS: op2 (policia), op10 (cambrera/llançador), op7, op4 (bazuka L3)
-            // i op11 (presidiari L3, via throw_cell == 10)
+            // i op11 (presidiari L3, via throw_cell == 10); cap exigeix encarament previ.
             g_en_dy = g_en_jake_y - g_en_y;
             g_en_dx_jake = g_en_jake_x - e->x;
-            i16 abs_dx = (g_en_dx_jake >= 0) ? g_en_dx_jake : -g_en_dx_jake;
             u8 is_cop = (sp->kind == 4);
             u8 is_throw = (sp->kind == 21);
             i16 max_y = (is_cop || sp->kind == 23) ? 20 : 10;
             i16 min_y = is_cop ? -60 : -30;
             i16 max_x = is_cop ? 40 : (is_throw ? 40 : 80);
-            u8 facing_jake = (e->dir > 0 && g_en_dx_jake >= 0) || (e->dir < 0 && g_en_dx_jake <= 0);
             if (sp->kind == 26) {
                 // 1:1 DOS object_func_op3 (op4, bazuka): ydist<=20 && >-160 &&
                 // xdist<160; NO exigeix encarament previ.
                 max_y = 20;
                 min_y = -160;
                 max_x = 160;
-                facing_jake = 1;
             } else if (sp->throw_cell == 10) {
                 // 1:1 DOS object_func_op10 (op11, presidiari): ydist<=10,
                 // |xdist|<160; NO exigeix encarament previ.
                 max_y = 10;
                 min_y = -160;
                 max_x = 160;
-                facing_jake = 1;
             }
-            if (facing_jake && g_en_dy <= max_y && g_en_dy >= min_y && abs_dx < max_x) {
+            if (g_en_dy <= max_y && g_en_dy >= min_y &&
+                (u16)(g_en_dx_jake + max_x - 1) < (u16)((max_x << 1) - 1)) {
                 in_range = 1;
                 // 1:1 DOS: gira encarant en Jake immediatament quan entra en rang
                 e->dir = (g_en_dx_jake >= 0) ? 1 : -1;
@@ -363,6 +373,19 @@ void en2_update(void) {
                     }
                 }
             }
+        } else if (sp->kind == 31) {
+            // 1:1 DOS object_func_op1 (objects.c:23-40): atura a curta distancia
+            // i gira cap a en Jake si esta per sobre (dy < -50).
+            g_en_dy = g_en_jake_y - g_en_y;
+            g_en_dx_jake = g_en_jake_x - e->x;
+            if (g_en_dy <= 10 && (u16)(g_en_dx_jake + 12) < 25u) {
+                if (g_en_dy > -20) {
+                    in_range = 1;
+                    e->shoot_timer = 2;
+                } else if (g_en_dy < -50) {
+                    e->dir = (g_en_dx_jake < 0) ? -1 : 1;
+                }
+            }
         }
 
         if (e->shoot_timer) {
@@ -371,66 +394,24 @@ void en2_update(void) {
             g_en_nx = e->x;
             if (e->shoot_timer == (SHOOT_CYCLE_FRAMES - (AIM_FRAMES / 2))) {
                 if (!s_proj.kind && !s_proj.cooldown) {
-                    s_proj.cell = (sp->kind == 26) ? 14 : ((sp->throw_cell == 10) ? 15 : 13);
-                    s_proj.dir = 8;
-                    s_proj.src_off = 4;
-                    if (sp->kind == 26) {
-                        // 1:1 DOS object_func_op3 + do_level_update_projectile:
-                        // grab_type 5 -> coet de la bazuka (frame SQV 25).
-                        s_proj.kind = 26;
-                        s_proj.ht = 9;
-                        s_proj.row_offset = 13;
-                        s_proj.y8 = (i16)((g_en_y + 6) << 3);
-                    } else if (sp->throw_cell == 10) {
-                        // 1:1 DOS object_func_op10: grab_type 12 -> bola amb
-                        // cadena (frame SQV 22), arran de terra.
-                        s_proj.kind = 27;
-                        s_proj.dir = 16;
-                        s_proj.src_off = 0;
-                        s_proj.ht = 7;
-                        s_proj.row_offset = 13;
-                        // DOS grab_type 12: centre = enemic +/-16 i base = peus-3.
-                        // El frame te 7 px d'altura: top CPC = g_en_y + 22.
-                        s_proj.y8 = (i16)((g_en_y + 22) << 3);
-                    } else if (sp->kind == 4) {
-                        s_proj.kind = 4;
-                        s_proj.ht = 6;
-                        s_proj.row_offset = 13;
-                        s_proj.y8 = (i16)((g_en_y + 8) << 3);
-                    } else if (sp->throw_cell == 12) {
-                        // Tipus 21 (obrer pistola pneumàtica): 1:1 DOS frame 178 (SQV 32, 16x7 px)
-                        s_proj.kind = 21;
-                        s_proj.ht = 7;
-                        s_proj.row_offset = 0;
-                        s_proj.y8 = (i16)((g_en_y + 8) << 3);
-                    } else if (sp->throw_cell == 6) {
-                        // Tipus 13 (mecanic): 1:1 DOS frame 164 (SQV 18, 16x9 px)
-                        s_proj.kind = 13;
-                        s_proj.ht = 9;
-                        s_proj.row_offset = 7;
-                        s_proj.y8 = (i16)((g_en_y + 5) << 3);
-                    } else if (sp->throw_cell == 9) {
-                        // Tipus 14 (obrer): 1:1 DOS frame 180 (SQV 34, 16x11 px)
-                        s_proj.kind = 14;
-                        s_proj.ht = 11;
-                        s_proj.row_offset = 16;
-                        s_proj.y8 = (i16)((g_en_y + 3) << 3);
-                    } else {
-                        // L1: 1:1 DOS frame 157 (SQV 11, plat 16x11 px)
-                        s_proj.kind = 9;
-                        s_proj.ht = 11;
-                        s_proj.row_offset = 19;
-                        s_proj.y8 = (i16)((g_en_y + 8) << 3);
-                    }
+                    u8 key = (sp->kind == 26) ? 250 : ((sp->kind == 4) ? 251 : sp->throw_cell);
+                    const u8* ps = s_proj_spec[0];
+                    while (ps[0] && ps[0] != key) ps += 7;
+                    s_proj.kind = ps[1];
+                    s_proj.ht = ps[2];
+                    s_proj.row_offset = ps[3];
+                    s_proj.cell = ps[5];
+                    s_proj.src_off = ps[6];
+                    s_proj.dir = (ps[1] == 27) ? 16 : 8;
+                    s_proj.y8 = (i16)((g_en_y + ps[4]) << 3);
                     // Per a la bola, el centre DOS passa de centre enemic a
                     // centre +/-16; convertint centre->vora CPC dona +/-8.
                     s_proj.x = (i16)(e->x + ((e->dir > 0) ?
                                  ((s_proj.kind == 27) ? 8 : 16) :
                                  ((s_proj.kind == 27) ? -8 : 0)));
                     {
-                        // 1:1 DOS level.c:1399-1403, grab_type 12: 32.
-                        i16 pv = (s_proj.kind == 27) ? 32 : 64;
-                        s_proj.vx = (e->dir > 0) ? pv : (i16)-pv;
+                        // 1:1 DOS level.c:1407: velocitat inicial +/-32 (4 CPC px/f).
+                        s_proj.vx = (e->dir > 0) ? 32 : -32;
                     }
                     s_proj.vy = 0;
                     s_proj.cooldown = (SHOOT_CYCLE_FRAMES - (AIM_FRAMES / 2));
@@ -447,6 +428,32 @@ void en2_update(void) {
 
         if (sp->kind == 22) {
             // Estatic pur (type 11 de L2 / cambrera estatica de L1)
+        } else if (sp->kind == 30) {
+            // 1:1 DOS object_func_op14 (objects.c:303-336): aranya L4 puja/baixa pel fil
+            if (e->dir > 0) {
+                if (e->on_ground < 25) {
+                    e->on_ground++;
+                } else {
+                    u16 ccol = (u16)((e->x + 8) >> 3);
+                    u16 frow = (u16)(((g_en_y + ENEMY_HT) >> 4) + 1);
+                    if (frow >= s_lv.map_h || tile_type(ccol, frow) != 0) {
+                        e->dir = -1;
+                        e->on_ground = 1;
+                    } else {
+                        e->y8 = (i16)(e->y8 + 16);
+                    }
+                }
+            } else {
+                if (e->on_ground < 10) {
+                    e->on_ground++;
+                } else if (e->y8 <= sp->y8) {
+                    e->y8 = sp->y8;
+                    e->dir = 1;
+                    e->on_ground = 1;
+                } else {
+                    e->y8 = (i16)(e->y8 - 16);
+                }
+            }
         } else if (sp->vx == 0) {
             // Estatic (ex: policia repla ascensors)
             g_en_dy = g_en_jake_y - g_en_y;
@@ -460,7 +467,7 @@ void en2_update(void) {
         } else if ((sp->kind & ~1) == 8 || sp->kind == 19) {
             if (sp->kind != 19) {
                 u16 frow = (u16)(((e->y8 >> 3) + ENEMY_HT - 4) >> 4);
-                u16 cchk = (u16)((g_en_nx + 8 + (e->dir > 0 ? 8 : -8)) >> 3);
+                u16 cchk = (u16)((g_en_nx + (e->dir > 0 ? 16 : 0)) >> 3);
                 u8 tt = (frow < s_lv.map_h && cchk < s_lv.map_w) ? tile_type(cchk, frow) : 1;
                 if (tt != 11) {
                     e->dir = (i8)-e->dir;
@@ -469,7 +476,7 @@ void en2_update(void) {
                 }
             } else {
                 u16 frow = (u16)(((e->y8 >> 3) + ENEMY_HT) >> 4);
-                u16 cchk = (u16)((e->x + 8 + (e->dir << 4)) >> 3);
+                u16 cchk = (u16)((e->x + (e->dir > 0 ? 24 : -8)) >> 3);
                 if (tile_type(cchk, frow) != 1) e->dir = (i8)-e->dir;
                 e->x = (i16)(e->x + (i16)(e->dir * 3));
             }
@@ -489,7 +496,8 @@ void en2_update(void) {
                 u8 bit = (u8)(e->dir > 0 ? 1 : 2);
                 u8 tt_pf = tile_type(pcol, frow);
                 u8 tt_pb = tile_type(pcol, brow);
-                u8 turn = (u8)(tt_pf == 1 || tt_pb == 1);
+                // 1:1 DOS objects.c: només gira si el tile als peus (ypos16 -> brow) és tipus 1
+                u8 turn = (u8)(tt_pb == 1);
                 if (sp->kind == 21 && (tt_pf == 12 || tt_pb == 12)) turn = 1;
                 if (!turn) {
                     u8 p = tile_wall_probe(acol, brow);
@@ -510,26 +518,24 @@ void en2_update(void) {
             g_en_y = en2_fall(e, g_en_y, sp->kind);
         }
 
-        if (sp->vx == 0 && sp->kind != 8 && sp->kind != 19) {
+        if (sp->vx == 0 && sp->kind != 8 && sp->kind != 19 && sp->kind != 30) {
             g_en_y = en2_fall(e, g_en_y, sp->kind);
         }
 
         if (!s_proj.kind && !s_proj.cooldown) {
             if (sp->kind == 19) {
-                if (g_en_jake_y > g_en_y && (g_en_jake_y - g_en_y) < 130) {
-                    i16 diff = g_en_jake_x - e->x;
-                    if (diff > -16 && diff < 16) {
-                        s_proj.kind = 10;
-                        s_proj.dir = 8;
-                        s_proj.src_off = 4;
-                        s_proj.ht = 13;
-                        s_proj.row_offset = 0;
-                        s_proj.x = (i16)(e->x + 4);
-                        s_proj.y8 = (i16)((g_en_y + 16) << 3);
-                        s_proj.vx = 0;
-                        s_proj.vy = 16;
-                        s_proj.cooldown = 40;
-                    }
+                if ((u16)(g_en_jake_y - g_en_y - 1) < 129u &&
+                    (u16)(g_en_jake_x - e->x + 15) < 31u) {
+                    s_proj.kind = 10;
+                    s_proj.dir = 8;
+                    s_proj.src_off = 4;
+                    s_proj.ht = 13;
+                    s_proj.row_offset = 0;
+                    s_proj.x = (i16)(e->x + 4);
+                    s_proj.y8 = (i16)((g_en_y + 16) << 3);
+                    s_proj.vx = 0;
+                    s_proj.vy = 16;
+                    s_proj.cooldown = 40;
                 }
             }
         }
@@ -542,13 +548,16 @@ void en2_update(void) {
         s_proj.x = (i16)(s_proj.x + (s_proj.vx >> 3));
         s_proj.y8 = (i16)(s_proj.y8 + s_proj.vy);
         if (s_proj.kind == 10) {
-            s_proj.vy = (i16)(s_proj.vy + 8);
-            if (s_proj.vy > 64) s_proj.vy = 64;
+            if (s_proj.vy < 64) s_proj.vy = (i16)(s_proj.vy + 8);
+        } else if (s_proj.kind != 27) {
+            i8 vx = (i8)s_proj.vx;
+            if (vx > 0 && vx < 96) s_proj.vx = (i16)(vx + 5);
+            else if (vx < 0 && vx > -96) s_proj.vx = (i16)(vx - 5);
         }
         {
             g_en_y = (i16)(s_proj.y8 >> 3);
-            if (s_proj.x < (i16)(g_en_view_x - 16) || s_proj.x > (i16)(g_en_view_x + 176) ||
-                g_en_y < (i16)(g_en_view_y - 16) || g_en_y > (i16)(g_en_view_y + 160)) {
+            if ((u16)(s_proj.x - g_en_view_x + 16) > 192u ||
+                (u16)(g_en_y - g_en_view_y + 16) > 176u) {
                 s_proj.kind = 0;
             } else if (s_proj.kind == 10) {
                 u16 trow = (u16)((g_en_y + s_proj.ht) >> 4);
@@ -612,9 +621,9 @@ static void en2_draw_projectile(u8 page) {
     // 32 px DOS -> 16 px Mode 0. La resta de projectils fan 8 px.
     u8 proj_w = (u8)s_proj.dir;
     u8 flip = (u8)(s_proj.vx < 0);
-    // El coet de 8 px viu a la meitat dreta de la cela. Quan es gira, el
-    // contingut passa a la meitat esquerra i cal llegir des del byte 0.
-    u8 src_off = (flip && proj_w == 8) ? 0 : s_proj.src_off;
+    // Finestra de 8 px dins la cela de 16 bytes: en girar (flip), passa de
+    // [s, s+8) a [8-s, 16-s).
+    u8 src_off = (flip && proj_w == 8) ? (u8)(8 - s_proj.src_off) : s_proj.src_off;
     g_en_clip_x0 = s_proj.x > g_en_view_x ? s_proj.x : g_en_view_x;
     g_en_clip_x1 = s_proj.x + proj_w < g_en_view_x + 160 ? (i16)(s_proj.x + proj_w) : (i16)(g_en_view_x + 160);
     g_en_y = (i16)(s_proj.y8 >> 3);
@@ -683,12 +692,15 @@ void en2_draw(void) {
 
         // Seleccio de cela i flip dinamic amb cache de cela:
         {
-            u8 is_aiming = (e->shoot_timer > (SHOOT_CYCLE_FRAMES - AIM_FRAMES));
-            u8 step = (e->dead || sp->vx == 0 || e->shoot_timer || sp->base_cell == sp->aim_cell) ? 0 : (u8)((e->tick >> 2) & 1);
-            u8 cell = (u8)(sp->base_cell + step);
-            if (is_aiming) {
-                if (sp->kind == 4 || sp->kind == 26) cell = sp->aim_cell;   // pose de tret
+            u8 cell = sp->base_cell;
+            if (sp->kind == 31) {
+                if (e->shoot_timer) cell = sp->aim_cell;
+                else if (!e->dead) cell += (u8)((e->tick >> 2) & 1);
+            } else if (e->shoot_timer > (SHOOT_CYCLE_FRAMES - AIM_FRAMES)) {
+                if (sp->kind == 4 || sp->kind == 26) cell = sp->aim_cell;
                 else if (sp->kind == 17 || sp->kind == 21 || sp->kind == 23) cell = sp->throw_cell;
+            } else if (!e->dead && sp->vx && !e->shoot_timer && cell != sp->aim_cell) {
+                cell += (u8)((e->tick >> 2) & 1);
             }
             frame = en2_cell(cell, (u8)(e->dir < 0));
         }
@@ -726,25 +738,21 @@ static i8 en2_hit_box(i16 xmin, u8 xw, i16 ymin, i16 ymax, u8 use_he) {
 }
 
 void en2_check_player_hit(void) {
+    i16 jake_top = (u8)bc_c ? (i16)((i16)bc_b + 18) : (i16)((i16)bc_b + 4);
     bc_r = 0;
 
     // 1. Projectil (bala, plat, ou, coet, bola):
     if (s_proj.kind) {
         u8 proj_w = (u8)s_proj.dir;
         u8 is_ball = (s_proj.kind == 27);
-        // La bola te caixa DOS 24x20 (tipus 23), independent del frame 32x7.
-        // En CPC el centre es x+8 i el cap grafic es 13 px per sobre del cap
-        // de la caixa de colisio.
         u8 x_hit = is_ball
             ? (u8)((u16)(s_proj.x - (i16)bc_a + 20) < 40)
             : (u8)((u16)(s_proj.x - (i16)bc_a + proj_w) < (u8)(proj_w + 16));
         if (x_hit) {
             i16 proj_y = (i16)(s_proj.y8 >> 3);
-            i16 jake_top = (u8)bc_c ? (i16)((i16)bc_b + 18) : (i16)((i16)bc_b + 4);
             i16 jake_bottom = (i16)((i16)bc_b + 32);
-            i16 proj_top = (i16)(proj_y - (is_ball ? 13 : 0));
-            i16 proj_bottom = (i16)(proj_y + (is_ball ? 13 : s_proj.ht));
-            if (proj_bottom > jake_top && proj_top < jake_bottom) {
+            i16 proj_bottom = (i16)(proj_y + s_proj.ht);
+            if (proj_bottom > jake_top && proj_y < jake_bottom) {
                 s_proj.kind = 0;
                 bc_r = 1;
                 return;
@@ -753,7 +761,7 @@ void en2_check_player_hit(void) {
     }
 
     // 2. Walkers / Enemics (nomes els de classe 2: el peix es decoracio).
-    if (en2_hit_box((i16)((i16)bc_a - 9), 19, (i16)((i16)bc_b + 4), (i16)((i16)bc_b + 30), 1) >= 0) {
+    if (en2_hit_box((i16)((i16)bc_a - 9), 19, jake_top, (i16)((i16)bc_b + 30), 1) >= 0) {
         bc_r = 1;
     }
 }
@@ -779,14 +787,6 @@ void en2_room_exit(void) {
     for (i = 0; i < ENEMY_N; i++, e++) {
         e->slot[0] = -1;
         e->slot[1] = -1;
-
-        if (!e->dead && (bc_a || bc_b)) {
-            g_en_dx = (i16)(e->x - (i16)bc_a);
-            if ((u16)(g_en_dx + 72) < 144 && (u16)((e->y8 >> 3) - (i16)bc_b + 24) < 48) {
-                e->dir = (g_en_dx >= 0) ? 1 : -1;
-                e->x = (i16)((i16)bc_a + ((g_en_dx >= 0) ? 80 : -80));
-            }
-        }
     }
     s_proj.drawn_row_count[0] = 0;
     s_proj.drawn_row_count[1] = 0;

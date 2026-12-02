@@ -100,14 +100,14 @@
   },
   {
     "pen": 9,
-    "ink_number": 2,
-    "ga_code": "0x55",
+    "ink_number": 13,
+    "ga_code": "0x40",
     "rgb": [
-      0,
-      0,
-      255
+      128,
+      128,
+      128
     ],
-    "color_name": "Bright Blue"
+    "color_name": "White / Gray"
   },
   {
     "pen": 10,

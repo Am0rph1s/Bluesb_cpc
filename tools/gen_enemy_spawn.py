@@ -68,31 +68,31 @@ SPAWN_TYPES_L3 = {
 # Les celes aim/throw han de caure dins de les 16 celes d'ENEMI4.BIN.
 SPAWN_TYPES_L4 = {
     25: (18, 24, 0, 1, 1),    # policia L4 (objtype 2 -> op1: patrulla walk 0/1)
-    26: (9,  24, 4, 5, 5),    # peix gran / monstre mari L4 (op5: neda 4/5)
-    27: (18, 32, 6, 7, 7),    # rata gran L4 (op12: walker rapid walk 6/7)
+    26: (9,  16, 4, 5, 5),    # peix gran / monstre mari L4 (op5: neda 4/5)
+    27: (28, 32, 6, 7, 7),    # rata gran L4 (op12: walker saltador rapid walk 6/7)
     28: (18, 24, 2, 3, 3),    # patruller L4 (op0: walk 2/3)
-    29: (24, 32, 8, 9, 9),    # rata petita L4 (op12: walker rapid walk 8/9)
+    29: (29, 32, 8, 9, 9),    # rata petita L4 (op12: walker saltador rapid walk 8/9)
     30: (22, 0,  13, 13, 13), # estatic L4 (op13: cela 13)
-    31: (18, 32, 10, 11, 11), # walker mitja L4 (op12: walker rapid walk 10/11)
-    32: (22, 0,  12, 12, 12), # aranya L4 (op14: cela 12)
-    33: (8,  24, 14, 15, 15), # peix petit decoratiu d'aigua L4 (op15, swim 14/15, class 0)
-    34: (9,  24, 4, 5, 5),    # peix gran d'aigua L4 (op15, swim 4/5, class 2)
+    31: (28, 32, 10, 11, 11), # walker mitja saltador L4 (op12: walk 10/11)
+    32: (30, 0,  12, 12, 12), # aranya L4 (op14: puja i baixa vertical, cela 12)
+    33: (8,  16, 14, 15, 15), # peix petit decoratiu d'aigua L4 (op15, swim 14/15, class 0)
+    34: (9,  16, 4, 5, 5),    # peix gran d'aigua L4 (op15, swim 4/5, class 2)
 }
 
 # L5 VILLE (vegeu tools/gen_enemy5_frames.py)
 SPAWN_TYPES_L5 = {
-    4:  (4,  24, 0, 2, 2),     # policia (op2: patrulla walk 0/1 + tret frame 2)
+    4:  (4,  12, 0, 2, 2),     # policia (op2: vmax=24 DOS -> 12 CPC, walk 0/1 + tret 2)
     21: (17, 20, 3, 5, 5),     # cambrera llançadora (op10: walk 3/4 + throw 5)
     36: (17, 20, 6, 8, 8),     # home llançador (op10: walk 6/7 + throw 8)
-    37: (18, 24, 9, 11, 11),   # patruller (op0: walk 9/10)
-    38: (25, 24, 14, 16, 16),  # gos saltador (op18: walk 14/15)
-    39: (18, 24, 11, 13, 13),  # walker (op1: walk 11/12)
+    37: (18, 20, 9, 10, 10),   # patruller (op0: vmax=40 DOS -> 20 CPC, walk 9/10)
+    38: (25, 20, 14, 15, 15),  # gos saltador (op18: walk 14/15)
+    39: (31, 20, 11, 12, 12),  # walker (op1: vmax=40 DOS -> 20 CPC, walk 11/12)
 }
 
 # L6 CONCERT (vegeu tools/gen_enemy6_frames.py)
 SPAWN_TYPES_L6 = {
-    3: (18, 24, 0, 2, 2),      # guarda walker (op1 / walk 0/1)
-    4: (4,  24, 5, 11, 11),    # policia (op2 / patrulla walk 5/6, tret frame 11)
+    3: (31, 20, 0, 4, 4),      # guarda (op1: vmax=40 DOS -> 20 CPC, walk 0/1, atac 4)
+    4: (4,  12, 7, 11, 11),    # policia (op2: vmax=24 DOS -> 12 CPC, walk 7/8, tret 11)
 }
 
 SPAWN_TYPES_DEFAULT = SPAWN_TYPES_L3
@@ -183,14 +183,15 @@ def generate(level_idx, out_path):
         rows.sort(key=lambda r: (PRIO.get(r[1], 9), r[0]))
     if level_idx == 3:
         # L4: fora l'enemic de les sales i seleccionem 26 enemics del mapa.
-        # Descartem el patruller slot 26, duplicat del slot 5 a 24 px, i tres
-        # peixos grans redundants (13, 17 i 20). Conservem els peixos 18, 19,
-        # 23, 24 i 29, inclosa la piscina aillada del slot 29.
+        # Descartem el peix petit decoratiu (slot 3), el walker mitja inferior
+        # (slot 15), el policia superior dret (slot 25) i el patruller
+        # duplicat sobre el tren (slot 26). Conservem tots els peixos grans
+        # i el policia S21 de la ruta secundaria.
         map_h = arrays["level_dim"][3 * 2 + 1] >> 4
         all_rows = list(rows)
         rows = [r for r in rows if r[3] + 32 < map_h * 16]
         map_rows = list(rows)
-        selection_drops = {26, 13, 17, 20}
+        selection_drops = {3, 15, 25, 26}
         rows = [r for r in rows if r[0] not in selection_drops]
         rows.sort(key=lambda r: (r[4] in (8, 9), r[0]))
         dropped_rooms = [r for r in all_rows if r not in map_rows]

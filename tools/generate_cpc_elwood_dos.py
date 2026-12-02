@@ -105,9 +105,10 @@ GAME_FRAMES_ELWOOD = [
     ('crate_walk3', 65),
     ('crate_walk4', 66),
     ('crate_walk5', 67),
-    ('crate_lift',  62),
-    ('crate_throw', 68),
-    ('crate_push', 70),
+    # 17..19: Gir dins les tuberies (DOS 90, 92, 94 / animframe_018b + 50; preserva 0x7660..0x7A1F)
+    ('pipe_spin1',  90),
+    ('pipe_spin2',  92),
+    ('pipe_spin3',  94),
     ('carry_float', 89),
     ('swim_idle',    98),
     ('swim_stroke1', 96),

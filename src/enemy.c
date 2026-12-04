@@ -309,8 +309,8 @@ void en2_update(void) {
     g_en_act_ymin8 = (i16)((g_en_view_y - 132) << 3);
 
     for (i = 0; i < ENEMY_N; i++, e++, sp++) {
-        if ((u16)(e->x - g_en_act_xmin) > 300 ||
-            (u16)(e->y8 - g_en_act_ymin8) > (450 << 3))
+        if ((u16)(sp->x - g_en_act_xmin) > 300 ||
+            (u16)(sp->y8 - g_en_act_ymin8) > (450 << 3))
             continue;
 
         // M1 v6: marca si aquest enemic trepitja la caixa del Jake.
@@ -616,6 +616,23 @@ void en2_restore(void) {
     }
 }
 
+static u8 en2_clip_box(i16 wx, u8 ww, i16 wy, u8 wh) {
+    i16 wx1 = (i16)(wx + (i16)ww);
+    i16 wy1 = (i16)(wy + (i16)wh);
+    i16 vx1 = (i16)(g_en_view_x + 160);
+    i16 vy1 = (i16)(g_en_view_y + 160);
+    g_en_clip_x0 = wx > g_en_view_x ? wx : g_en_view_x;
+    g_en_clip_x1 = wx1 < vx1 ? wx1 : vx1;
+    g_en_clip_y0 = wy > g_en_view_y ? wy : g_en_view_y;
+    g_en_clip_y1 = wy1 < vy1 ? wy1 : vy1;
+    if (g_en_clip_x0 >= g_en_clip_x1 || g_en_clip_y0 >= g_en_clip_y1) return 0;
+    g_en_start_byte = (u8)((g_en_clip_x0 - wx) >> 1);
+    g_en_byte_count = (u8)((g_en_clip_x1 - g_en_clip_x0) >> 1);
+    g_en_start_row = (u8)(g_en_clip_y0 - wy);
+    g_en_row_count = (u8)(g_en_clip_y1 - g_en_clip_y0);
+    return (u8)(g_en_byte_count && g_en_row_count);
+}
+
 static void en2_draw_projectile(u8 page) {
     // La bola del presidiari (kind 27) es el frame SQV 22 complet:
     // 32 px DOS -> 16 px Mode 0. La resta de projectils fan 8 px.
@@ -624,35 +641,25 @@ static void en2_draw_projectile(u8 page) {
     // Finestra de 8 px dins la cela de 16 bytes: en girar (flip), passa de
     // [s, s+8) a [8-s, 16-s).
     u8 src_off = (flip && proj_w == 8) ? (u8)(8 - s_proj.src_off) : s_proj.src_off;
-    g_en_clip_x0 = s_proj.x > g_en_view_x ? s_proj.x : g_en_view_x;
-    g_en_clip_x1 = s_proj.x + proj_w < g_en_view_x + 160 ? (i16)(s_proj.x + proj_w) : (i16)(g_en_view_x + 160);
     g_en_y = (i16)(s_proj.y8 >> 3);
-    g_en_clip_y0 = g_en_y > g_en_view_y ? g_en_y : g_en_view_y;
-    g_en_clip_y1 = g_en_y + s_proj.ht < g_en_view_y + 160 ? (i16)(g_en_y + s_proj.ht) : (i16)(g_en_view_y + 160);
-    if (g_en_clip_x0 < g_en_clip_x1 && g_en_clip_y0 < g_en_clip_y1) {
-        g_en_start_byte = (u8)((g_en_clip_x0 - s_proj.x) >> 1);
-        g_en_byte_count = (u8)((g_en_clip_x1 - g_en_clip_x0) >> 1);
-        g_en_start_row = (u8)(g_en_clip_y0 - g_en_y);
-        g_en_row_count = (u8)(g_en_clip_y1 - g_en_clip_y0);
-        if (g_en_byte_count && g_en_row_count) {
-            // Projectils de 8 px: byte 4 de la cela (px 8..15).
-            // Bola de 16 px: byte 0, sense offset.
-            const u8* frame = en2_cell(s_proj.cell, flip)
-                + (((u16)s_proj.row_offset + g_en_start_row) << 4)
-                + src_off + (g_en_start_byte << 1);
+    if (en2_clip_box(s_proj.x, proj_w, g_en_y, s_proj.ht)) {
+        // Projectils de 8 px: byte 4 de la cela (px 8..15).
+        // Bola de 16 px: byte 0, sense offset.
+        const u8* frame = en2_cell(s_proj.cell, flip)
+            + (((u16)s_proj.row_offset + g_en_start_row) << 4)
+            + src_off + (g_en_start_byte << 1);
 
-            g_moving_dst = (u16)ring_address(page, g_en_clip_x0, g_en_clip_y0);
-            s_proj.drawn_dst[page] = g_moving_dst;
-            g_moving_background = (u16)s_proj_bg[page];
-            g_moving_sprite = (u16)frame;
-            g_moving_span = g_en_byte_count;
-            g_moving_rows = g_en_row_count;
-            g_moving_spr_skip = (u8)(16 - (g_en_byte_count << 1));
-            moving_blit_box();
+        g_moving_dst = (u16)ring_address(page, g_en_clip_x0, g_en_clip_y0);
+        s_proj.drawn_dst[page] = g_moving_dst;
+        g_moving_background = (u16)s_proj_bg[page];
+        g_moving_sprite = (u16)frame;
+        g_moving_span = g_en_byte_count;
+        g_moving_rows = g_en_row_count;
+        g_moving_spr_skip = (u8)(16 - (g_en_byte_count << 1));
+        moving_blit_box();
 
-            s_proj.drawn_byte_count[page] = g_en_byte_count;
-            s_proj.drawn_row_count[page] = g_en_row_count;
-        }
+        s_proj.drawn_byte_count[page] = g_en_byte_count;
+        s_proj.drawn_row_count[page] = g_en_row_count;
     }
 }
 
@@ -674,19 +681,8 @@ void en2_draw(void) {
         idx = s_en_visible[i];
         e = &s_enemies[idx];
         sp = &s_spawn[idx];
-        g_en_clip_x0 = e->x > g_en_view_x ? e->x : g_en_view_x;
-        g_en_clip_x1 = e->x + ENEMY_W < g_en_view_x + 160 ?
-                  (i16)(e->x + ENEMY_W) : (i16)(g_en_view_x + 160);
         g_en_y = (i16)(e->y8 >> 3);
-        g_en_clip_y0 = g_en_y > g_en_view_y ? g_en_y : g_en_view_y;
-        g_en_clip_y1 = g_en_y + ENEMY_HT < g_en_view_y + 160 ?
-                  (i16)(g_en_y + ENEMY_HT) : (i16)(g_en_view_y + 160);
-        if (g_en_clip_x0 >= g_en_clip_x1 || g_en_clip_y0 >= g_en_clip_y1) continue;
-        g_en_start_byte = (u8)((g_en_clip_x0 - e->x) >> 1);
-        g_en_byte_count = (u8)((g_en_clip_x1 - g_en_clip_x0) >> 1);
-        g_en_start_row = (u8)(g_en_clip_y0 - g_en_y);
-        g_en_row_count = (u8)(g_en_clip_y1 - g_en_clip_y0);
-        if (!g_en_byte_count || !g_en_row_count) continue;
+        if (!en2_clip_box(e->x, ENEMY_W, g_en_y, ENEMY_HT)) continue;
         s = en2_slot((i8)idx, page);
         if (s < 0) continue; // pool ple: segur
 

@@ -234,6 +234,13 @@ def build_level_pkg(level_idx=0, out_dir=None):
         elev_x = [(x >> 1) for _, x, _ in elevators]
         elev_y = [y for _, _, y in elevators]
         elev_col = [(x >> 4) for _, x, _ in elevators]
+        if level_idx == 3:
+            # L4 (egou): DOS start=(64,32) -> col 4 es escala (type 7) entre parets
+            # solides a col 3 (flags=3, r=3 type=1) i col 5 (r=0 flags=3).
+            # Centrar a col 4 ((4<<3)-4 = 28) deixa el jugador net dins l'escala
+            # i cam0_row=0 mostra la fila superior des del primer frame.
+            start_px = 28
+            cam0_row = 0
 
     DOS_RESTART_X = [720, 912, 336, 288, 960, 64]
     DOS_RESTART_Y = [496, 752, 816, 304, 592, 352]

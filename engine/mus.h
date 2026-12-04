@@ -22,5 +22,6 @@ extern volatile u8 g_mus_hold;
 void mus_init(void); // (re)inicia la canco actual de l'slot (subsongo 0)
 void mus_play(void); // ISR-ONLY: avanca 1 tick (la ISR el crida a 50 Hz)
 void mus_stop(void); // silencia AY (posicio intacta: la ISR repren on era)
+void mus_load_c5(void); // copia song_intro de C5:0x7000 a C1:0x5000 i reinicia AKG
 
 #endif // MUS_H

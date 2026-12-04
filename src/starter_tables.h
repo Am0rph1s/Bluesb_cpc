@@ -3,15 +3,15 @@
 #include "fdc.h"
 
 // Generat per tools/build.py. NO EDITAR.
-#define GAME_START 0x13E7
+#define GAME_START 0x1433
 #define GAME_LEN 15405
-#define GAME_CRC 0x9D6F
+#define GAME_CRC 0xE203
 #define FDC_LEN 913
 #define CRC_FDC 0x4B66
 #define FRONT_LEN 2608
-#define CRC_FRONT 0xFB27
+#define CRC_FRONT 0xBD21
 #define MUS_LEN 8414
-#define CRC_MUS 0x7E20
+#define CRC_MUS 0x95EA
 // HOLD musica ISR (_g_mus_hold del GAME): el starter el neteja a
 // s_start (reboot calent podria dur brossa = ISR muda per sempre).
 #define MUS_HOLD_ADDR 0x380E

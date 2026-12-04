@@ -1902,13 +1902,15 @@ def build_level_packages(force=False):
             srcs += [code_src, code_data_src]
         if lv["has_elev"]:
             srcs.append(elev_src)
+        if lid == 5:
+            srcs.append(os.path.join(obj, "song_intro.bin"))
 
         if force or is_stale(world_dst, srcs) or (lv["id"] == 2 and not os.path.exists(c1_dst)):
             t_raw = open(tiles_src, "rb").read()
             # L3: els tiles comprimeixen 321 B mes amb quick=False; cal per
             # cabre en 28 sectors (el FDC nomes pot llegir 14.336 B a l'scratch).
             t_zx, _ = zx0_compress(bytes(t_raw), classic=True,
-                                   quick=ZX0_QUICK if lv["id"] not in (2, 4) else False)
+                                   quick=ZX0_QUICK if lv["id"] not in (1, 2, 4) else False)
 
             # C5: [mapa][sales][TRIG compacte][codi del mon + taula salts 0x7FE8].
             # El codi comenca exactament a code_base = 0x4000 + mapa + sales + TRIG
@@ -1922,9 +1924,24 @@ def build_level_packages(force=False):
             trig_off = rooms_off + len(rooms_raw)
             c5_base = trig_off + len(trigc_raw)
             assert c5_base + len(code_raw) <= 0x8000, (c5_base, len(code_raw))
+            if lid == 5:
+                # L6: incrusta song_intro.bin al forat de zeros C5:0x7000 per canviar
+                # la musica a l'escenari (op==40) sense lectura de disc.
+                L6_INTRO_ADDR = 0x7000
+                L6_INTRO_COPY_LEN = 0x0C80
+                si_raw = open(os.path.join(obj, "song_intro.bin"), "rb").read()
+                assert len(si_raw) <= L6_INTRO_COPY_LEN, len(si_raw)
+                assert L6_INTRO_ADDR >= c5_base and L6_INTRO_ADDR + L6_INTRO_COPY_LEN <= 0x7FE8, \
+                    (hex(c5_base), hex(L6_INTRO_ADDR))
+                si_off = L6_INTRO_ADDR - c5_base
+                assert code_raw[si_off:si_off + len(si_raw)] == bytes(len(si_raw)), \
+                    "C5:0x%04X no esta buit a L6!" % L6_INTRO_ADDR
+                code_buf = bytearray(code_raw)
+                code_buf[si_off:si_off + len(si_raw)] = si_raw
+                code_raw = bytes(code_buf)
             rooms_trig_raw = rooms_raw + trigc_raw
             map_zx, _ = zx0_compress(bytes(map_raw), classic=True,
-                                     quick=ZX0_QUICK if lv["id"] not in (2, 4) else False)
+                                     quick=ZX0_QUICK if lv["id"] not in (1, 2, 4) else False)
             rt_zx, _ = zx0_compress(bytes(rooms_trig_raw), classic=True, quick=ZX0_QUICK)
             code_zx, _ = zx0_compress(bytes(code_raw), classic=True, quick=ZX0_QUICK)
             c5_used = len(map_raw) + len(rooms_trig_raw) + len(code_raw)
@@ -1938,6 +1955,8 @@ def build_level_packages(force=False):
 
             # C1: imatge MUSMAIN (canco+HUD+GAMEOVER+portes+restore) + codi + frames + params + data
             lay = read_c1_layout(lid)
+            if lid == 5:
+                assert lay["hud_off"] >= 0x5000 + L6_INTRO_COPY_LEN, (hex(lay["hud_off"]),)
             mus_raw = open(mus_src, "rb").read()
             assert len(mus_raw) == lay["content_len"], (len(mus_raw), lay)
             c1_code_base = lay["code_base"]

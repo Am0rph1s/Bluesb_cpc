@@ -34,6 +34,9 @@ extern u8 b5_tile_type(u8 col, u8 row);
 extern void b5_set_tile(u8 col, u8 row, u8 new_tile);
 extern void b5_world_reset_tile(u8 col, u8 row);
 extern void moving_bank_push(void);
+#if LEVEL_ID == 5
+extern void mus_load_c5(void);
+#endif
 
 static u8  s_popup_timer;
 static u8  s_popup_idx;
@@ -124,6 +127,17 @@ _b5_is_solid:
     pop bc
     ret
     __endasm;
+}
+#endif
+
+#if LEVEL_PRESS_COUNT > 0
+static void b5_press_put(u8 col, u8 row, u8 tile) {
+    if ((u8)(row - (u8)(g_cam_row >> 1)) < 11 &&
+        (u8)(col - (u8)(g_cam_x4 >> 1)) < 21) {
+        b5_set_tile(col, row, tile);
+    } else {
+        MAP_MUT[((u16)row << 7) + col] = tile;
+    }
 }
 #endif
 
@@ -251,10 +265,18 @@ sr_next$:
 #if LEVEL_PRESS_COUNT > 0
     e = &g_mag_elevators[MAG_ELEVATOR_COUNT];
     for (i = 0; i < LEVEL_PRESS_COUNT; i++, e++) {
+        u8 col = s_bank_press_map_col[i];
+        u8 r0 = (u8)(s_bank_press_y[i] >> 4);
+        u16 idx = ((u16)r0 << 7) + col;
         e->center_x = s_bank_press_x[i];
         e->y = s_bank_press_y[i];
         e->direction = -1;
-        e->map_col = s_bank_press_map_col[i];
+        e->map_col = col;
+        MAP_MUT[idx] = MAP_PTR[idx + 1];
+        MAP_MUT[idx - 1] = MAP_PTR[idx + 2];
+        idx -= 128;
+        MAP_MUT[idx] = MAP_PTR[idx + 1];
+        MAP_MUT[idx - 1] = MAP_PTR[idx + 2];
     }
 #endif
 }
@@ -548,20 +570,33 @@ sc_next$:
 #elif LEVEL_ELEVATOR_COUNT == 0 && LEVEL_PRESS_COUNT > 0
     MovingElevator* e = &g_mag_elevators[MAG_ELEVATOR_COUNT];
     for (i = 0; i < LEVEL_PRESS_COUNT; i++, e++) {
-        u8 row;
+        u8 row, col;
         e->delta_y = 0;
         if (e->wait < 40) { e->wait++; continue; }
         row = (u8)(e->y >> 4);
+        col = e->map_col;
         if (e->direction < 0) {
-            if (row >= 4 && b5_tile_type(e->map_col, (u8)(row - 4)) == 10) {
-                e->direction = 1; e->wait = 1; continue;
+            if (row >= 4 && b5_tile_type(col, (u8)(row - 4)) == 10) {
+                e->direction = 1; e->wait = 1;
             }
             e->delta_y = -2;
+            if ((((u8)e->y - 8) & 15) == 0 && row >= 1) {
+                u8 tr = (u8)(row - 1);
+                u16 base = ((u16)tr << 7) + col;
+                b5_press_put(col, tr, MAP_PTR[base + 1]);
+                b5_press_put((u8)(col - 1), tr, MAP_PTR[base + 2]);
+            }
         } else {
-            if (b5_tile_type(e->map_col, (u8)(row + 2)) == 10) {
+            if (b5_tile_type(col, (u8)(row + 2)) == 10) {
                 e->direction = -1; e->wait = 1; continue;
             }
             e->delta_y = 4;
+            if ((((u8)e->y - 8) & 15) == 0 && row >= 2) {
+                u8 tr = (u8)(row - 1);
+                u16 src = ((u16)(row - 2) << 7) + col;
+                b5_press_put(col, tr, MAP_PTR[src]);
+                b5_press_put((u8)(col - 1), tr, MAP_PTR[src - 1]);
+            }
         }
         e->y = (i16)(e->y + e->delta_y);
     }
@@ -770,6 +805,7 @@ void moving_bank_update(void) {
             s_dance_timer = 1;
             s_vx = 0;
             if (s_carry_kind) carry_abort();
+            mus_load_c5();
             bc_r = 0;
             g_belt_push = 0;
             return;

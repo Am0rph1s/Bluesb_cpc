@@ -38,11 +38,9 @@ extern void moving_bank_push(void);
 extern void mus_load_c5(void);
 #endif
 
-static u8  s_popup_timer;
 static u8  s_popup_idx;
 static i16 s_popup_wx;
 static i16 s_popup_wy;
-u8  s_popup_drawn[2];
 u16 s_popup_dst[2];
 u8  s_popup_bg[2][30];
 
@@ -154,8 +152,8 @@ void moving_bank_respawn(void) {
     u8 i;
     MovingElevator* e;
 
-    s_popup_timer = 0;
-    s_popup_drawn[0] = s_popup_drawn[1] = 0;
+    g_popup_timer = 0;
+    g_popup_drawn[0] = g_popup_drawn[1] = 0;
 #if LEVEL_ID == 3
     s_pipe_ud = 0;
     s_pipe_lr = 0;
@@ -623,12 +621,13 @@ sc_next$:
 #else
         if (e->direction < 0) {
             if (row >= 4 && b5_tile_type(e->map_col, (u8)(row - 4)) == 10) {
-                e->direction = 1; e->wait = 1;
+                e->direction = 1; e->wait = 1; continue;
             }
             e->delta_y = -2;
         } else {
-            if (b5_tile_type(e->map_col, (u8)(row + 1)) == 10) {
-                e->direction = -1; e->wait = 1;
+            u8 next_row = (u8)((e->y + 2) >> 4);
+            if (b5_tile_type(e->map_col, (u8)(next_row + 1)) == 10) {
+                e->direction = -1; e->wait = 1; continue;
             }
             e->delta_y = 2;
         }
@@ -644,11 +643,26 @@ sc_next$:
     bc_e = (u16)s_anim_len;
     anim_tick_c5();
 
-    if (s_popup_timer) {
-        s_popup_timer--;
+    if (g_popup_timer) {
+        g_popup_timer--;
         s_popup_wy--;
+#if LEVEL_HAS_WATER
+        if (s_popup_idx == LEVEL_POPUP_COUNT) {
+            s_popup_wy--;
+            if (!(g_popup_timer & 3)) *((u8*)&s_popup_wx) ^= 2;
+        }
+#endif
     }
 }
+
+#if LEVEL_POPUP_COUNT > 0 || LEVEL_HAS_WATER
+static void b5_spawn_popup(u8 idx, u8 timer) {
+    s_popup_idx = idx;
+    s_popup_wx = (i16)((s_px8 >> 3) & ~1);
+    s_popup_wy = (i16)((s_py8 >> 3) - 8);
+    g_popup_timer = timer;
+}
+#endif
 
 static void b5_check_bonus_triggers(u8 col, u8 row, u8 crouch) {
     const u8* tp;
@@ -687,10 +701,7 @@ static void b5_check_bonus_triggers(u8 col, u8 row, u8 crouch) {
     b5_set_tile(col, row, e->bg_tile);
 #if LEVEL_POPUP_COUNT > 0
     if (e->kind == 12 && e->popup_or_chk < LEVEL_POPUP_COUNT) {
-        s_popup_idx = e->popup_or_chk;
-        s_popup_wx = (i16)((s_px8 >> 3) & ~1);
-        s_popup_wy = (i16)((s_py8 >> 3) - 8);
-        s_popup_timer = 30;
+        b5_spawn_popup(e->popup_or_chk, 30);
     } else
 #endif
     if (e->popup_or_chk && !g_checkpoint) {
@@ -867,11 +878,11 @@ void moving_bank_update(void) {
         }
         if (tt == 6 || tt == 7 || is_water) {
             if (tt == 6 || tt == 7) {
-                if (tt == 7 && s_climb_prev != 1 && (jump || crouch)) {
-                    s_px8 = (i16)((((u16)col << 3) - 4) * SUB);
-                }
-                if (s_climb_prev == 1 || jump || crouch ||
-                    (tt == 6 && !(s_on_ground && b5_solid_ceil(col, (u8)(row + 1))))) {
+                if (s_climb_prev == 1 || jump ||
+                    !(s_on_ground && b5_solid_ceil(col, (u8)(row + 1)))) {
+                    if (tt == 7 && (jump || crouch)) {
+                        s_px8 = (i16)((((u16)col << 3) - 4) * SUB);
+                    }
                     climbing = 1;
                     s_climb_t6 = (tt == 6);
                     s_on_ground = 0;
@@ -884,7 +895,7 @@ void moving_bank_update(void) {
                 s_climb_t6 = 0;
                 s_on_ground = 0;
                 s_crouch_hold = 1;
-                if (s_carry_kind == 2 || s_carry_kind == 8) carry_abort();
+                if (s_carry_kind && !(s_carry_kind == 1 && s_carry_state)) carry_abort();
                 if (jump) {
                     u8 cr = (u8)(((s_py8 >> 3) + 10) >> 4);
                     if (b5_tile_type(col, cr) >= 11 ||
@@ -904,16 +915,21 @@ void moving_bank_update(void) {
                     s_vy = 8;
                 }
                 s_ground_elevator = -1;
+                if (!g_popup_timer) {
+                    b5_spawn_popup(LEVEL_POPUP_COUNT, 20);
+                    s_popup_wx = (i16)((u16)col << 3);
+                    s_popup_wy += 20;
+                }
             }
         }
     }
 #else
     if (tt == 6 || tt == 7) {
-        if (tt == 7 && s_climb_prev != 1 && (jump || crouch)) {
-            s_px8 = (i16)((((u16)col << 3) - 4) * SUB);
-        }
-        if (s_climb_prev == 1 || jump || crouch ||
-            (tt == 6 && !(s_on_ground && b5_solid_ceil(col, (u8)(row + 1))))) {
+        if (s_climb_prev == 1 || jump ||
+            !(s_on_ground && b5_solid_ceil(col, (u8)(row + 1)))) {
+            if (tt == 7 && (jump || crouch)) {
+                s_px8 = (i16)((((u16)col << 3) - 4) * SUB);
+            }
             climbing = 1;
             s_climb_t6 = (tt == 6);
             s_on_ground = 0;
@@ -942,9 +958,9 @@ void moving_bank_update(void) {
 
     if (grab && !s_grab_prev && (!climbing || s_carry_kind == 1)) {
         if (s_carry_kind == 1 && !s_carry_state) {
-            s_carry_x = (g_face == 0) ? (i16)(s_px8 + 8 * SUB) : (i16)s_px8;
-            s_carry_y = (i16)(s_py8 - 6 * SUB);
-            s_carry_vx = (g_face == 0) ? 96 : -96;
+            s_carry_x = (i16)(s_px8 + 4 * SUB);
+            s_carry_y = (i16)(s_py8 - 5 * SUB);
+            s_carry_vx = (g_face == 0) ? 64 : -64;
             s_carry_state = 1;
 #if LEVEL_HAS_BALLOON
         } else if (s_carry_kind == 2) {
@@ -1264,15 +1280,17 @@ void moving_bank_conveyor(void) {
     {
         u8 r = (u8)(((s_py8 >> 3) + 16) >> 4);
         if ((r >= 39 && r <= 41) || (r >= 45 && r <= 47)) {
-            u8 max_c = (r <= 41) ? 79 : 62;
-            u16 px = (u16)(s_px8 >> 3);
-            u8 cl = (u8)(px >> 3);
-            u8 cr = (u8)((px + 15) >> 3);
-            g_grate_left = (cl >= 49 && cl <= max_c);
-            g_grate_right = (cr >= 49 && cr <= max_c);
-            if (g_grate_left || g_grate_right) {
+            u16 max_x = (r <= 41) ? 640u : 504u;
+            i16 px_even = (i16)((u16)(s_px8 >> 3) & (u16)~1u);
+            i16 lb = (i16)(392 - px_even) >> 1;
+            i16 rb = (i16)((i16)max_x - px_even) >> 1;
+            if (lb < 0) lb = 0; else if (lb > 8) lb = 8;
+            if (rb < 0) rb = 0; else if (rb > 8) rb = 8;
+            if (lb < rb) {
                 g_grate_enable = 1;
-                g_grate_phase_x = (u8)((px >> 1) & 1);
+                g_grate_left = (u8)lb;
+                g_grate_right = (u8)rb;
+                g_grate_phase_x = (u8)((px_even >> 1) & 1);
                 g_grate_base_y = (u8)((s_py8 >> 3) & 7);
             } else {
                 g_grate_enable = 0;
@@ -1285,8 +1303,15 @@ void moving_bank_conveyor(void) {
     g_grate_enable = 0;
 #endif
 
-#if LEVEL_POPUP_COUNT > 0
-    if (s_popup_timer && page <= 1) {
+#if LEVEL_POPUP_COUNT > 0 || LEVEL_HAS_WATER
+    if (g_popup_timer && page <= 1) {
+#if LEVEL_HAS_WATER
+        if (s_popup_idx == LEVEL_POPUP_COUNT &&
+            b5_tile_type((u8)((u16)s_popup_wx >> 3), (u8)((u16)s_popup_wy >> 4)) < 11) {
+            g_popup_timer = 0;
+            return;
+        }
+#endif
         u16 rx = (u16)(s_popup_wx - (g_cam_x4 << 2));
         u16 ry = (u16)(s_popup_wy - (g_cam_row << 3));
         if (rx <= 148 && ry <= 155) {
@@ -1298,7 +1323,7 @@ void moving_bank_conveyor(void) {
             g_moving_rows = 5;
             g_moving_spr_skip = 0;
             moving_blit_box();
-            s_popup_drawn[page] = 1;
+            g_popup_drawn[page] = 1;
         }
     }
 #endif

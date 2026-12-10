@@ -16,7 +16,7 @@
     .globl _b5_set_tile
     .globl _b5_world_reset_tile
     .globl _s_lv
-    .globl _s_popup_drawn
+    .globl _g_popup_drawn
     .globl _s_popup_dst
     .globl _s_popup_bg
     .globl _s_rep_n
@@ -265,7 +265,7 @@ _moving_bank_popup_restore::
     ret     nc
     ld      c, a
     ld      b, #0
-    ld      hl, #_s_popup_drawn
+    ld      hl, #_g_popup_drawn
     add     hl, bc
     ld      a, (hl)
     or      a

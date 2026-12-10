@@ -13,7 +13,7 @@ import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 PROJ = os.path.dirname(HERE)
-CPCSE_DIR = os.path.join(HERE, "CPCSyntaxError-win64-v0.17.0")
+CPCSE_DIR = os.path.join(HERE, "CPCSyntaxError-win64-v0.22.0")
 CPCSE_EXE = os.path.join(CPCSE_DIR, "cpcse.exe")
 CPCSE_CTL = os.path.join(CPCSE_DIR, "cpcse-ctl.exe")
 DSK = os.path.join(PROJ, "bluesb.dsk")

@@ -1155,10 +1155,10 @@ def link_bin(rel_path, map_name, base, data_loc, bin_path, extra_labels=()):
 
 
 
-def _hud_strips_raw():
-    hud_h = os.path.join(PROJ, "src", "hud_pkg.h")
+def _hud_strips_raw(level_idx):
+    hud_h = os.path.join(PROJ, "obj", "lvl%d" % level_idx, "hud_pkg.h")
     hud_src = open(hud_h, "r").read()
-    m_hud = re.search(r"const u8 s_hud_strips\[39\]\[24\] = \{(.*?)\};",
+    m_hud = re.search(r"const u8 s_hud_strips\[41\]\[24\] = \{(.*?)\};",
                       hud_src, re.DOTALL)
     hud_raw = bytearray()
     for hl in m_hud.group(1).strip().split("\n"):
@@ -1168,7 +1168,7 @@ def _hud_strips_raw():
             nums = [int(x.strip(), 16) for x in m_r.group(1).split(",") if x.strip()]
             assert len(nums) == 24
             hud_raw.extend(nums)
-    assert len(hud_raw) == 39 * 24
+    assert len(hud_raw) == 41 * 24
     return bytes(hud_raw)
 
 
@@ -1186,7 +1186,7 @@ def build_c1_pre(level_idx, song_bin):
     """
     obj = os.path.join(PROJ, "obj")
     mdata = open(song_bin, "rb").read()
-    hud_raw = _hud_strips_raw()
+    hud_raw = _hud_strips_raw(level_idx)
     go_src = os.path.join(PROJ, "assets", "bbdata", "GAMEOVER_%d.BIN" % level_idx)
     gen_go_py = os.path.join(HERE, "gen_gameover.py")
     go_sqv = os.path.join(PROJ, "assets", "bbdata", "SPRITE.SQV")
@@ -1195,15 +1195,8 @@ def build_c1_pre(level_idx, song_bin):
         gen_gameover.generate_gameover(level_idx)
     go_raw = open(go_src, "rb").read()
     assert len(go_raw) == 1360, len(go_raw)
-    rooms_data = open(os.path.join(PROJ, "assets", "bbdata",
-                                   "ROOMSC%d.BIN" % level_idx), "rb").read()
-    parm_data = open(os.path.join(PROJ, "assets", "bbdata",
-                                  "LEVELPARM%d.BIN" % level_idx), "rb").read()
-    assert len(parm_data) == LVLPARM_SIZE, len(parm_data)
-    tile_vinyl = parm_data[9]
-    room_restore = [(off, t) for off, t in enumerate(rooms_data) if t == tile_vinyl]
-    rr_data = struct.pack("<H", len(room_restore)) + b"".join(
-        struct.pack("<HB", o, t) for o, t in room_restore)
+    rr_data = open(os.path.join(PROJ, "assets", "bbdata",
+                                "ROOMRESTORE%d.BIN" % level_idx), "rb").read()
     doors_data = open(os.path.join(PROJ, "assets", "bbdata",
                                    "DOORS%d.BIN" % level_idx), "rb").read()
 
@@ -1815,7 +1808,7 @@ LEVELS = [
     dict(id=3, tag="L4", song="main", doors=20, has_code=False, has_elev=False,
          has_rooms=True),
     dict(id=4, tag="L5", song="theme1", doors=2, has_code=True, has_elev=True,
-         has_rooms=True, frames_base=0x6B80),
+         has_rooms=True, frames_base=0x6BC0),
     dict(id=5, tag="L6", song="theme2", doors=6, has_code=True, has_elev=True,
          has_rooms=False, frames_base=0x7000),
 ]
@@ -1897,7 +1890,8 @@ def build_level_packages(force=False):
         c1_dst = os.path.join(obj, tag + "C1.PAK")
         srcs = [tiles_src, map_src, trig_src, rooms_src, bank5_src, mus_src,
                 lay_src, en_src, parm_src,
-                os.path.join(PROJ, "assets", "bbdata", "RESTORE%d.BIN" % lid)]
+                os.path.join(PROJ, "assets", "bbdata", "RESTORE%d.BIN" % lid),
+                os.path.join(PROJ, "assets", "bbdata", "ROOMRESTORE%d.BIN" % lid)]
         if lv["has_code"]:
             srcs += [code_src, code_data_src]
         if lv["has_elev"]:
@@ -1968,7 +1962,7 @@ def build_level_packages(force=False):
 
             # M1 v7: taula de restore de tiles a C1, al forat abans dels
             # frames/parametres. Descriptor a C1:0x76D8 = [ptr][0].
-            # VILLE te els frames a 0x6B80 (BG a 0x6E00) perque la seva
+            # VILLE te els frames a 0x6BC0 (BG a 0x6E00) perque la seva
             # taula de 638 B hi càpiga sencera.
             rt_src = os.path.join(PROJ, "assets", "bbdata", "RESTORE%d.BIN" % lid)
             rt_raw = open(rt_src, "rb").read()

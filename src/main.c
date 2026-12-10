@@ -79,6 +79,7 @@ static void dbg_border(u8 col) {
 // Estat compartit resident (actualitzat des del mòdul de nivell al Banc 5):
 u16 g_cam_x4;
 u16 g_cam_row;
+static u8 s_cam_ydir;
 
 i16 s_px8, s_py8;
 i16 s_vx, s_vy;
@@ -90,6 +91,8 @@ u8  s_crouch_hold; // 1 = ajupit que continua fins poder aixecar-se (DOS unk2E==
 u8  s_carry_kind;
 u8  s_grab_prev;
 u8  s_up_prev;
+u8  s_down_prev;
+static u8 s_drop_climb;
 u8  s_in_room;
 u8  s_scrolling_locked;
 u8  s_carry_state;
@@ -213,8 +216,12 @@ static u16 camera_ma(u16 x4, u16 row) {
 static void repaint_both_buffers(void) {
     u8 p;
     g_vram_start = camera_ma(g_cam_x4, g_cam_row);
+    s_cam_ydir = 0;
     s_pending_x = 0;
     s_pending_y = 0;
+    g_popup_timer = 0;
+    g_popup_drawn[0] = 0;
+    g_popup_drawn[1] = 0;
     // M1 v8: les tiles animades (retols/vinils) nomes es redibuixen quan
     // canvia la fase. Despres d'un repaint (nivell/sala/respawn) les dues
     // pagines queden amb el tile BASE i les animades no tornen fins al
@@ -638,7 +645,12 @@ static void carry_draw(u8 page) __naked {
         push af
         call _moving_blit_box
         pop  af
-        jp   _bank_restore
+        call _bank_restore
+        ld   a, (_s_carry_state)
+        or   a
+        ret  nz
+        .globl _sprite_grate_box
+        jp   _sprite_grate_box
     __endasm;
 }
 
@@ -661,6 +673,7 @@ void acid_hurt(i16 vy) {
 }
 
 static u8 anim_step(u8 speed, u8 max_idx) {
+    if (s_anim_idx >= max_idx) s_anim_idx = 0;
     s_anim_timer++;
     if (s_anim_timer >= speed) {
         s_anim_timer = 0;
@@ -686,29 +699,17 @@ static u8 select_player_anim(u8 climbing, i8 move, u8 jump, u8 crouch, i16 bsy) 
     }
     if (climbing == 1) {
         if (jump || crouch || move != 0) {
-            s_anim_timer++;
-            if (s_anim_timer >= 4) {
-                s_anim_timer = 0;
-                // s_anim_idx pot venir de walk (p. ex. 3): XOR 1 el deixava
-                // a 2/3 i sempre es dibuixava el mateix frame. Forcem 0/1.
-                s_anim_idx = (u8)((s_anim_idx + 1) & 1);
-            }
-            return s_anim_idx ? 5 : 9;
+            return anim_step(2, 2) ? 5 : 9;
         }
         s_anim_timer = 0;
         return 5;
     }
     if (climbing == 2) {
         if (move != 0) {
-            return (u8)(21 + anim_step(4, 3));
+            return (u8)(21 + anim_step(3, 3));
         }
         if (jump || crouch) {
-            s_anim_timer++;
-            if (s_anim_timer >= 4) {
-                s_anim_timer = 0;
-                s_anim_idx ^= 1;
-            }
-            return s_anim_idx ? 24 : 21;
+            return anim_step(3, 2) ? 24 : 21;
         }
         s_anim_timer = 0;
         return s_on_ground ? 25 : 21;
@@ -743,12 +744,7 @@ static u8 select_player_anim(u8 climbing, i8 move, u8 jump, u8 crouch, i16 bsy) 
     }
     if (crouch || s_crouch_hold) {
         if (move != 0) {
-            s_anim_timer++;
-            if (s_anim_timer >= 6) {
-                s_anim_timer = 0;
-                s_anim_idx ^= 1;
-            }
-            return s_anim_idx ? 8 : 7;
+            return (u8)(7 + anim_step(3, 2));
         }
         s_anim_timer = 0;
         return 6;
@@ -763,7 +759,7 @@ static u8 select_player_anim(u8 climbing, i8 move, u8 jump, u8 crouch, i16 bsy) 
 
 static i16 s_ps_px, s_ps_py, s_ps_evx, s_ps_prev_feet, s_ps_curr_feet, s_ps_elev_top;
 static u16 s_ps_prev_head, s_ps_c_mid1, s_ps_c_mid2, s_ps_feet_row, s_ps_head_row, s_ps_top_row, s_ps_col;
-static u8  s_ps_climbing, s_ps_jump, s_ps_crouch, s_ps_landed;
+static u8  s_ps_climbing, s_ps_jump, s_ps_crouch, s_ps_drop, s_ps_landed;
 
 static void player_physics_step(i16 belt_push, u8 climbing, u8 jump, u8 crouch) {
     s_ps_climbing = climbing;
@@ -775,17 +771,13 @@ static void player_physics_step(i16 belt_push, u8 climbing, u8 jump, u8 crouch) 
 
     if (s_carry_kind == 1 && s_carry_state) {
         i16 cx, cy, sx, sy;
-        u8 tt;
         s_carry_x = (i16)(s_carry_x + s_carry_vx);
         cx = (i16)(s_carry_x >> 3);
         cy = (i16)(s_carry_y >> 3);
         sx = (i16)((cx - (i16)(g_cam_x4 * 4)) >> 1);
         sy = (i16)(cy - (i16)(g_cam_row * 8));
-        s_ps_col = (u16)(((s_carry_vx > 0) ? (cx + 8) : cx) >> 3);
-        s_ps_feet_row = (u16)((cy + 6) >> 4);
-        tt = tile_type(s_ps_col, s_ps_feet_row);
-        if (sx < -4 || sx > 76 || sy < -16 || sy > 160 || cx < 16 || cx > (i16)(s_lv.map_w_px - 24) ||
-            tt == 6 || enemy_check_crate_hit(cx, cy, s_carry_vx)) {
+        if (sx < -4 || sx > 84 || sy < -16 || sy > 160 || cx < 8 || cx > (i16)(s_lv.map_w_px - 8) ||
+            enemy_check_crate_hit(cx, cy, s_carry_vx)) {
             carry_abort();
         }
     }
@@ -883,18 +875,21 @@ static void player_physics_step(i16 belt_push, u8 climbing, u8 jump, u8 crouch) 
             s_ps_c_mid2 = (u16)((s_ps_px + 8) >> 3);
             s_ps_landed = 0;
 
-            if (s_vy >= 0 && s_ps_climbing != 1 && g_on_ice != 2) {
-                i8 elevator_id;
-                bc_a = (u16)s_ps_px; bc_b = (u16)s_ps_prev_feet; bc_c = (u16)s_ps_curr_feet;
-                bc_d = (u16)s_vy; bc_e = (u16)&s_ps_elev_top;
-                elevator_id = moving_find_landing();
-                if (elevator_id >= 0) {
-                    s_ps_py = s_ps_elev_top;
-                    s_py8 = (i16)(s_ps_py * SUB);
-                    s_vy = 0;
-                    s_on_ground = 1;
-                    s_ground_elevator = elevator_id;
-                    s_ps_landed = 1;
+            if (s_vy >= 0 && g_on_ice != 2) {
+                if (s_ps_climbing != 1) {
+                    i8 elevator_id;
+                    bc_a = (u16)s_ps_px; bc_b = (u16)s_ps_prev_feet; bc_c = (u16)s_ps_curr_feet;
+                    bc_d = (u16)s_vy; bc_e = (u16)&s_ps_elev_top;
+                    elevator_id = moving_find_landing();
+                    if (elevator_id >= 0) {
+                        s_ps_py = s_ps_elev_top;
+                        s_py8 = (i16)(s_ps_py * SUB);
+                        s_vy = 0;
+                        s_on_ground = 1;
+                        s_ground_elevator = elevator_id;
+                        s_ps_landed = 1;
+                        s_drop_climb = 0;
+                    }
                 }
                 {
                     u16 max_r = s_in_room ? (u16)(s_lv.room_row0 + s_lv.room_rows) : s_lv.map_h;
@@ -902,10 +897,11 @@ static void player_physics_step(i16 belt_push, u8 climbing, u8 jump, u8 crouch) 
                     if (!s_ps_landed && s_ps_feet_row < max_r) {
                         i16 surf = (i16)(s_ps_feet_row << 4);
                         if (s_ps_prev_feet <= surf && s_ps_curr_feet >= surf) {
-                            u8 s = is_floor_solid(s_ps_c_mid1, s_ps_feet_row, s_vy, s_ps_crouch);
+                            u8 s = is_floor_solid(s_ps_c_mid1, s_ps_feet_row, s_vy, s_ps_drop);
                             if (s_ps_climbing != 4 && s_ps_c_mid2 != s_ps_c_mid1) {
-                                s = (u8)((s & 3) | is_floor_solid(s_ps_c_mid2, s_ps_feet_row, s_vy, s_ps_crouch));
+                                s = (u8)((s & 3) | is_floor_solid(s_ps_c_mid2, s_ps_feet_row, s_vy, s_ps_drop));
                             }
+                            if (s_ps_climbing == 1) s &= 3;
                             if (s) {
                                 s_ps_py = (i16)(surf - PH);
                                 s_py8 = (i16)(s_ps_py * SUB);
@@ -919,6 +915,10 @@ static void player_physics_step(i16 belt_push, u8 climbing, u8 jump, u8 crouch) 
                                 }
                                 s_ground_elevator = -1;
                                 s_ps_landed = 1;
+                                s_drop_climb = 0;
+                                if (s_ps_climbing == 1) s_climb_prev = 0;
+                            } else if (s_ps_drop && s_ps_curr_feet == surf) {
+                                s_py8 = (i16)((surf - PH + 1) * SUB);
                             }
                         }
                     }
@@ -928,6 +928,7 @@ static void player_physics_step(i16 belt_push, u8 climbing, u8 jump, u8 crouch) 
                     s_ground_elevator = -1;
                 }
             } else if (s_vy < 0) {
+                s_drop_climb = 0;
                 u16 r = s_ps_prev_head;
                 u8 n = 0;
                 s_ps_head_row = (s_ps_py >= 3) ? (u16)(((s_ps_py + 29) >> 4) - 2) : 0;
@@ -1271,6 +1272,8 @@ void main(void) {
     s_jump_prev = 0; s_climb_prev = 0;
     s_crouch_hold = 0; s_in_room = 0; s_scrolling_locked = 0;
     s_carry_kind = 0; s_grab_prev = 0;
+    s_down_prev = 0;
+    s_drop_climb = 0;
     s_carry_state = 0; s_carry_drawn[0] = 0; s_carry_drawn[1] = 0;
     s_anim_idx = 0; s_anim_timer = 0;
     s_dazed_timer = 0;
@@ -1415,6 +1418,8 @@ void main(void) {
                 s_climb_prev = 0;
                 s_grab_prev = 0;
                 s_up_prev = 0;
+                s_down_prev = 0;
+                s_drop_climb = 0;
                 s_on_ground = 1;
                 s_ground_elevator = -1;
                 s_invuln_timer = 75;
@@ -1474,6 +1479,13 @@ void main(void) {
 
         // 2. Pas de física genèrica de col·lisió sòlida al motor resident
         dbg_border(0x57);
+        {
+            u8 edge = (u8)(s_mn_crouch && !s_down_prev);
+            s_down_prev = s_mn_crouch;
+            if (edge) s_drop_climb = 1;
+            if (s_climb_prev == 1) s_drop_climb = 0;
+            s_ps_drop = (u8)(edge | ((s_mn_crouch || s_drop_climb) ? 2 : 0));
+        }
         if (s_climb_prev != 3) {
             player_physics_step(g_belt_push, s_climb_prev, s_mn_jump, (u8)(s_mn_crouch || s_crouch_hold));
         }
@@ -1498,12 +1510,16 @@ void main(void) {
                     if (g_cam_row + d > s_lv.max_cam_row) d = s_lv.max_cam_row - g_cam_row;
                     g_cam_row += d;
                     s_mn_move_y = (i8)d;
-                } else if (sy < DEAD_T && g_cam_row > 0) {
-                    u16 d = ((u16)(DEAD_T - sy) + 7) >> 3;
+                    s_cam_ydir = 0;
+                } else if (g_cam_row > 0 && (sy < DEAD_T || (s_cam_ydir && sy < 80))) {
+                    u16 d = ((u16)(80 - sy) + 7) >> 3;
                     if (d > 2) d = 2;
                     if (d > g_cam_row) d = g_cam_row;
                     g_cam_row -= (u16)d;
                     s_mn_move_y = (i8)(-(i8)d);
+                    s_cam_ydir = 1;
+                } else {
+                    s_cam_ydir = 0;
                 }
             }
             {

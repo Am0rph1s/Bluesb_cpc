@@ -441,9 +441,9 @@ static void f_map_draw(void) {
     f_fpal(g_pal_fmap);
     lvl = g_map_level;
     if (lvl > 5) lvl = 5;
-    for (j = 0; j < lvl; j++) f_map_leg(j);
-    if (lvl == 5) f_map_leg(5);
-    else f_map_sticker(lvl);
+    for (j = 0; j < lvl; j++)
+        f_map_leg((lvl == 5 && j == 4) ? 5 : j);
+    if (lvl < 5) f_map_sticker(lvl);
 }
 
 // Espera tecla; amb auto_exit, tambe surt al cap de ~4 s (DOS do_inter_screen:

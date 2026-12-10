@@ -905,8 +905,8 @@ ifs_check_op$:
     jr      nz, ifs_ret_0$
 
     ;; vy >= 0:
-    ;; if (op == 14 || op == 22) return !crouch;
-    ;; if (op == 15) return crouch ? 0 : 4; (només centre c_mid2, 1:1 DOS tiles.c:279/608)
+    ;; if (op == 14 || op == 22) return !(crouch & 1);
+    ;; if (op == 15 || op == 16) return (crouch & 2) ? 0 : 4;
     cp      #14
     jr      z, ifs_not_crouch$
     cp      #15
@@ -931,15 +931,13 @@ ifs_check_24$:
     ret
 
 ifs_ladder_not_crouch$:
-    ld      a, c
-    or      a
+    bit     1, c
     jr      nz, ifs_ret_0$
     ld      a, #4
     ret
 
 ifs_not_crouch$:
-    ld      a, c
-    or      a
+    bit     0, c
     jr      nz, ifs_ret_0$
 ifs_ret_1$:
     ld      a, #1

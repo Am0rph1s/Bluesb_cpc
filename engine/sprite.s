@@ -18,6 +18,10 @@
     .globl _sprite_blit_umbrella
     .globl _sprite_restore_umbrella
     .globl _sprite_abort_balloon
+    .globl _sprite_grate_box
+    .globl _g_moving_dst
+    .globl _g_moving_span
+    .globl _g_moving_rows
     .globl _g_spr_y
     .globl _g_spr_x
     .globl _g_vram_base_hi
@@ -407,74 +411,7 @@ blit_grate_enter:
     ld      (s_line_cnt), a
 blit_grate_line:
     push    de
-    ld      hl, (s_spr_ptr)
-    push    de
-    ld      a, (s_grate_cur_y)
-    and     #0x07
-    add     a, a
-    ld      e, a
-    ld      a, (_g_grate_phase_x)
-    and     #0x01
-    or      e
-    ld      l, a
-    ld      h, #0
-    add     hl, hl              ;; *2
-    add     hl, hl              ;; *4
-    add     hl, hl              ;; *8
-    add     hl, hl              ;; *16
-    ld      de, #_grate_lut
-    add     hl, de
-
-    ;; Si tots dos costats tenen reixa, utilitza la LUT directa
-    ld      a, (_g_grate_left)
-    or      a
-    jr      z, bg_l_masked
-    ld      a, (_g_grate_right)
-    or      a
-    jr      z, bg_l_masked
-    ld      (s_grate_ptr), hl
-    jr      bg_l_ready
-
-bg_l_masked:
-    push    bc
-    ld      de, #s_grate_buf
-    ld      bc, #16
-    ldir
-    ld      a, (_g_grate_left)
-    or      a
-    jr      nz, 11$
-    ld      hl, #s_grate_buf
-    call    mask_half_grate
-11$:
-    ld      a, (_g_grate_right)
-    or      a
-    jr      nz, 12$
-    ld      hl, #(s_grate_buf + 4)
-    call    mask_half_grate
-12$:
-    pop     bc
-    ld      hl, #s_grate_buf
-    ld      (s_grate_ptr), hl
-    jr      bg_l_ready
-
-mask_half_grate:
-    ld      a, #0xFF
-    call    m_fill4
-    xor     a
-m_fill4:
-    ld      b, #4
-m_lp:
-    ld      (hl), a
-    inc     hl
-    djnz    m_lp
-    inc     hl
-    inc     hl
-    inc     hl
-    inc     hl
-    ret
-
-bg_l_ready:
-    pop     de
+    call    grate_calc_row
     ld      hl, (s_spr_ptr)
 
     ld      a, d
@@ -550,6 +487,122 @@ blit_next_line:
     ld      hl, #s_line_cnt
     dec     (hl)
     jp      nz, blit_slow_line
+    ret
+
+;; Calcula la fila de reixa a (s_grate_cur_y), fase (_g_grate_phase_x)
+;; i meitats (_g_grate_left/_g_grate_right). Preserva DE i BC.
+;; Retorna HL = (s_grate_ptr).
+grate_calc_row:
+    push    de
+    ld      a, (s_grate_cur_y)
+    and     #0x07
+    add     a, a
+    ld      e, a
+    ld      a, (_g_grate_phase_x)
+    and     #0x01
+    or      e
+    ld      l, a
+    ld      h, #0
+    add     hl, hl              ;; *2
+    add     hl, hl              ;; *4
+    add     hl, hl              ;; *8
+    add     hl, hl              ;; *16
+    ld      de, #_grate_lut
+    add     hl, de
+
+    ld      a, (_g_grate_left)
+    or      a
+    jr      nz, bg_l_masked
+    ld      a, (_g_grate_right)
+    cp      #8
+    jr      z, gcr_done
+
+bg_l_masked:
+    push    bc
+    ld      de, #s_grate_buf
+    ld      bc, #16
+    ldir
+    ld      a, (_g_grate_left)
+    ld      d, a                ;; D = start byte (0..8)
+    ld      a, (_g_grate_right)
+    ld      e, a                ;; E = end byte (0..8, exclusiu)
+    ld      hl, #s_grate_buf
+    ld      b, #0               ;; B = byte index 0..7
+11$:
+    ld      a, b
+    cp      d
+    jr      c, 12$              ;; B < left -> fora de reixa
+    cp      e
+    jr      c, 13$              ;; B < right -> dins de reixa
+12$:
+    ld      (hl), #0xFF
+    push    hl
+    ld      a, l
+    add     a, #8
+    ld      l, a
+    jr      nc, 14$
+    inc     h
+14$:
+    ld      (hl), #0x00
+    pop     hl
+13$:
+    inc     hl
+    inc     b
+    ld      a, b
+    cp      #8
+    jr      c, 11$
+    pop     bc
+    ld      hl, #s_grate_buf
+gcr_done:
+    ld      (s_grate_ptr), hl
+    pop     de
+    ret
+
+;; ============================================================
+;; void sprite_grate_box(void)
+;;   Aplica la mascara de reixa a VRAM sobre una caixa portada
+;;   (4 bytes centrats a +2B del jugador, _g_moving_rows linies)
+;;   sense tocar el buffer de fons _s_carry_bg.
+;; ============================================================
+_sprite_grate_box::
+    ld      a, (_g_grate_enable)
+    or      a
+    ret     z
+    ld      a, (_g_moving_span)
+    cp      #4
+    ret     nz
+    ld      a, (_g_grate_base_y)
+    inc     a
+    ld      (s_grate_cur_y), a
+    ld      a, (_g_moving_rows)
+    or      a
+    ret     z
+    ld      c, a
+    ld      de, (_g_moving_dst)
+    push    ix
+sgb_row:
+    push    de
+    call    grate_calc_row      ;; HL = mask[0], DE i BC preservats
+    inc     hl
+    inc     hl                  ;; HL = mask[2] (caixa centrada +2B)
+    push    hl
+    pop     ix
+    ld      b, #4
+sgb_col:
+    ld      a, (de)
+    and     0(ix)
+    or      8(ix)
+    ld      (de), a
+    inc     ix
+    call    sprite_inc_de_ring
+    djnz    sgb_col
+    ld      hl, #s_grate_cur_y
+    inc     (hl)
+    pop     de
+    call    sprite_step_de      ;; preserva BC
+    dec     c
+    jr      nz, sgb_row
+    pop     ix
     ret
 
 ;; ============================================================

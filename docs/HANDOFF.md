@@ -180,7 +180,7 @@ py -3 tools/pack_level.py 3 --outdir obj/lvl3
 ### Eines de depuració
 
 * **ZEsarUX + ZRCP** (port 10000): `tools/zrcp.py`, `docs/ZESARUX_ZRCP.md`. Les adreces de `read-memory`/`write-memory` s'envien en **decimal** (`%d`), no en hex.
-* **CPCSyntaxError** (`tools/CPCSyntaxError-win64-v0.17.0/`, integrat via `tools/cpcse_dbg.py`): proves byte a byte de VRAM/fons, breakpoints i benchmarks deterministes.
+* **CPCSyntaxError** (`tools/CPCSyntaxError-win64-v0.22.0/`, integrat via `tools/cpcse_dbg.py`): proves byte a byte de VRAM/fons, breakpoints i benchmarks deterministes.
 * **Auditoria de celes**: `py -3 tools/check_enemy_cells.py` després de tocar `gen_enemy_spawn.py` o `gen_enemy*_frames.py`.
 
 ### Flux de QA amb CPCSyntaxError

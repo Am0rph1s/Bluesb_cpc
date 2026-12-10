@@ -366,12 +366,21 @@ def build_level_pkg(level_idx=0, out_dir=None):
     # El byte 5 original (DOS triggers_get_tile_data, nomes 0/1) s'empaca al
     # bit 2 de flags perque el runtime pugui implementar unk2E (ajupiment).
     # Els bits 0/1 son parets i el bit 2 no xoca amb cap comprovacio &1/&2.
+    # Els col·leccionables/bonus que desapareixen (kind 11/12 amb final_bg != t,
+    # p. ex. vinils i cors a L4/L5) no han d'actuar com a marcadors de gir (tt=1)
+    # per als enemics. Els marcadors purs (b6=255), els hazards (b6=2..5) i els
+    # checkpoints persistents (final_bg == t, com L5 col 63 b6=59) mantenen tt=1.
+    b6_final_bg = {e[10]: e[1] for e in trig_entries}
     trig_c = []
     for t in tile_order:
+        tt = trig_bin[t * 10]
         b1, b5 = trig_bin[t * 10 + 1], trig_bin[t * 10 + 5]
+        b6 = trig_bin[t * 10 + 6]
+        if tt == 1 and b6 in b6_final_bg and b6_final_bg[b6] != t:
+            tt = 0
         assert b5 in (0, 1), "TRIG tile %d: byte5=%d (nomes 0/1)" % (t, b5)
-        trig_c.append(bytes((trig_bin[t * 10], b1 | (b5 << 2),
-                             trig_bin[t * 10 + 2], trig_bin[t * 10 + 6],
+        trig_c.append(bytes((tt, b1 | (b5 << 2),
+                             trig_bin[t * 10 + 2], b6,
                              trig_bin[t * 10 + 9])))
     trig_c = b"".join(trig_c)
     trig_entries = [
@@ -607,7 +616,8 @@ def build_level_pkg(level_idx=0, out_dir=None):
         "U": ["#.#", "#.#", "#.#", "#.#", "###"],
         "P": ["###", "#.#", "###", "#..", "#.."],
     }
-    popup_storage = max(1, len(used_popups))
+    has_water = any(trig_bin[x * 10] in (11, 12, 13, 14, 15) for x in (set(map_bin) | set(rooms_bin)))
+    popup_storage = (len(used_popups) + 1) if has_water else max(1, len(used_popups))
     lines.append(f"#define LEVEL_POPUP_COUNT {len(used_popups)}")
     lines.append(f"#define LEVEL_POPUP_STORAGE {popup_storage}")
     lines.append("static const u8 s_popup_sprites[LEVEL_POPUP_STORAGE][60] = {")
@@ -628,7 +638,30 @@ def build_level_pkg(level_idx=0, out_dir=None):
                 raw.append(img)
         hex_str = ", ".join(f"0x{b:02X}" for b in raw)
         lines.append(f"    {{ {hex_str} }}, // {idx_p}: grab_type {pop_gt} ({label})")
-    if not used_popups:
+    if has_water:
+        pal = LEVEL_PALETTES[level_idx]
+        bubble_pen = {
+            ".": None,
+            "W": pal.index(0x4B),
+            "C": pal.index(0x5B) if 0x5B in pal else pal.index(0x5F),
+        }
+        bubble_pat = [
+            "CC..........",
+            "CW..........",
+            "CC..CC......",
+            "....CW......",
+            "....CC......",
+        ]
+        raw = []
+        for y in range(5):
+            m0_pens = [bubble_pen[ch] for ch in bubble_pat[y]]
+            for xb in range(6):
+                inv_mask, img = encode_pair(m0_pens[xb * 2], m0_pens[xb * 2 + 1])
+                raw.append(inv_mask)
+                raw.append(img)
+        hex_str = ", ".join(f"0x{b:02X}" for b in raw)
+        lines.append(f"    {{ {hex_str} }}, // {len(used_popups)}: bubble")
+    elif not used_popups:
         lines.append("    { " + ", ".join(["0"] * 60) + " },")
     lines.append("};")
     lines.append("#endif // LEVEL_PKG_DEFS_ONLY")
@@ -657,19 +690,23 @@ def build_level_pkg(level_idx=0, out_dir=None):
     # L'item secret NO s'hi posa: el seu estat persisteix (DOS).
     # Format: [n u16 LE] + n * (col, row, tile)
     # ==========================================================================
+    def is_restorable(t):
+        if tile_instr_c and t == tile_instr_c:
+            return False
+        if trig_c[t * 5 + 0] in (5, 8, 9):
+            return True
+        b6 = trig_c[t * 5 + 3]
+        if b6 < 64:
+            i = b6_lut[b6]
+            if i != 0xFF and trig_entries[i][0] in (11, 12) and trig_entries[i][6] == 0:
+                return True
+        return False
+
     restore = []
     for r in range(map_h):
         for c in range(map_w):
             t = map_c[(r << 7) + c]
-            canviable = trig_c[t * 5 + 0] in (5, 8, 9)
-            if not canviable:
-                b6 = trig_c[t * 5 + 3]
-                if b6 < 64:
-                    i = b6_lut[b6]
-                    if i != 0xFF and trig_entries[i][0] in (11, 12):
-                        if trig_entries[i][6] == 0:
-                            canviable = True
-            if canviable and not (c == inst_col and r == inst_row):
+            if is_restorable(t) and not (c == inst_col and r == inst_row):
                 restore.append((c, r, t))
     blob = struct.pack("<H", len(restore))
     blob += b"".join(bytes((c, r, t)) for c, r, t in restore)
@@ -678,6 +715,15 @@ def build_level_pkg(level_idx=0, out_dir=None):
         f.write(blob)
     print("  RESTORE%d.BIN: %d posicions restaurables (%d bytes)"
           % (level_idx, len(restore), len(blob)))
+
+    room_restore = [(off, t) for off, t in enumerate(rooms_c) if is_restorable(t)]
+    rblob = struct.pack("<H", len(room_restore))
+    rblob += b"".join(struct.pack("<HB", off, t) for off, t in room_restore)
+    rrestore_path = os.path.join(PROJ, "assets", "bbdata", "ROOMRESTORE%d.BIN" % level_idx)
+    with open(rrestore_path, "wb") as f:
+        f.write(rblob)
+    print("  ROOMRESTORE%d.BIN: %d posicions restaurables (%d bytes)"
+          % (level_idx, len(room_restore), len(rblob)))
 
     # --- Bloc de PARAMETRES DEL NIVELL per al paquet -----------------------
     # Tot el que es del nivell (geometria del mapa, de les habitacions, tiles
@@ -778,23 +824,49 @@ def build_hud_pkg(level_idx, sqv_frames, out_dir=None):
     strip_cap_l = [[bar_pen.get(px124[y][xm * 2], p_black) for xm in range(4)] for y in range(12)]
     strip_cap_r = [[bar_pen.get(px124[y][312 + xm * 2], p_black) for xm in range(4)] for y in range(12)]
 
-    # 3, 4: Jake icon (#115, 8x12 -> 2 strips of 4x12)
-    _, _, px115 = sqv_frames[115]
-    jake_grid = []
-    for y in range(12):
-        row = []
-        for xm in range(8):
-            p0, p1 = px115[y][xm * 2], px115[y][xm * 2 + 1]
-            if xm == 0 or xm == 7:
-                pen = bar_rows[y] if (p0 in (3, 4, 11) and p1 in (3, 4, 11)) else p_black
-            elif 5 in (p0, p1) or 7 in (p0, p1):
-                pen = p_pink
-            elif 4 in (p0, p1):
-                pen = p_blue
-            else:
-                pen = p_black
-            row.append(pen)
-        jake_grid.append(row)
+    # 3, 4: Jake icon i 39, 40: Elwood icon (8x12 Mode 0 coherents amb jake.png / elwood.png)
+    icon_pen = {
+        "#": p_black,
+        "B": p_blue,
+        "P": p_pink,
+        "W": p_white,
+    }
+    jake_ascii = [
+        "..B###..",
+        ".###B#..",
+        ".##BB##.",
+        ".######.",
+        ".###PPP.",
+        "##B####.",
+        "###PP##.",
+        ".##PPPP.",
+        ".#P#PPP.",
+        ".#P#PP#.",
+        ".###PPP.",
+        ".B####..",
+    ]
+    elwood_ascii = [
+        "...##...",
+        "..####..",
+        ".##BB##.",
+        "B#######",
+        ".####PP.",
+        ".##B###.",
+        ".###P##.",
+        ".#P#PPP.",
+        ".#P##PP.",
+        "..###P#.",
+        "..###PP.",
+        "..##WW#.",
+    ]
+    jake_grid = [
+        [bar_rows[y] if ch == "." else icon_pen[ch] for ch in jake_ascii[y]]
+        for y in range(12)
+    ]
+    elwood_grid = [
+        [bar_rows[y] if ch == "." else icon_pen[ch] for ch in elwood_ascii[y]]
+        for y in range(12)
+    ]
 
     # 5 slots col.leccionables (un per nivell): gris DOS #135+i, color DOS #140+i.
     # Cada icona 8x12 -> 2 tires de 4x12. Indices: slot i -> gris 19+4i,20+4i;
@@ -912,13 +984,16 @@ def build_hud_pkg(level_idx, sqv_frames, out_dir=None):
     ]
     for d in range(10):
         strips.append((f"digit_{d}", digit_strips[d]))
-    # 23..42: slots col.leccionables (gris parell, color imparell per slot).
+    # 19..38: slots col.leccionables (gris parell, color imparell per slot).
     for slot in range(5):
         ioff_grid, ion_grid = inst_grids[slot]
         strips.append((f"inst{slot}_off_0", grid_to_strip24([r[:4] for r in ioff_grid])))
         strips.append((f"inst{slot}_off_1", grid_to_strip24([r[4:] for r in ioff_grid])))
         strips.append((f"inst{slot}_on_0", grid_to_strip24([r[:4] for r in ion_grid])))
         strips.append((f"inst{slot}_on_1", grid_to_strip24([r[4:] for r in ion_grid])))
+    # 39..40: Elwood icon (8x12 -> 2 strips of 4x12)
+    strips.append(("elwood_0", grid_to_strip24([r[:4] for r in elwood_grid])))
+    strips.append(("elwood_1", grid_to_strip24([r[4:] for r in elwood_grid])))
 
     h_lines = [
         "#ifndef HUD_PKG_H",
@@ -927,11 +1002,11 @@ def build_hud_pkg(level_idx, sqv_frames, out_dir=None):
         "// Generat automàticament per tools/pack_level.py. NO EDITAR MANUALMENT.",
         "// NON-static a proposit: viu al banc C2 (src/hud_strips.c) via EQU;",
         "// render.c hi accedeix amb bank_set(0xC2) (dieta Bloc 0, 10/26).",
-        "// 39 tires de columna CRTC (4x12 px Mode 0 = 24 bytes cadascuna):",
+        "// 41 tires de columna CRTC (4x12 px Mode 0 = 24 bytes cadascuna):",
         "//   0: barra, 1..2: extrems, 3..4: Jake, 5..6: vinil, 7..8: cor,",
         "//   9..18: dígits 0..9, 19..38: slots col.leccionables (slot i:",
-        "//   gris 19+4i,20+4i; color 21+4i,22+4i).",
-        "const u8 s_hud_strips[39][24] = {",
+        "//   gris 19+4i,20+4i; color 21+4i,22+4i), 39..40: Elwood.",
+        "const u8 s_hud_strips[41][24] = {",
     ]
     for idx, (label, data) in enumerate(strips):
         hex_s = ", ".join(f"0x{b:02X}" for b in data)
@@ -945,7 +1020,7 @@ def build_hud_pkg(level_idx, sqv_frames, out_dir=None):
     hud_path = os.path.join(hud_dir, "hud_pkg.h")
     with open(hud_path, "w", encoding="utf-8") as f:
         f.write("\n".join(h_lines) + "\n")
-    print(f"Generat {hud_path}: 23 tires Mode 0 (552 B) per al HUD del nivell {level_idx + 1}.")
+    print(f"Generat {hud_path}: 41 tires Mode 0 (984 B) per al HUD del nivell {level_idx + 1}.")
 
 
 if __name__ == "__main__":

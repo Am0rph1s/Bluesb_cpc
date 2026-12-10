@@ -72,7 +72,7 @@ SPAWN_TYPES_L4 = {
     27: (28, 32, 6, 7, 7),    # rata gran L4 (op12: walker saltador rapid walk 6/7)
     28: (18, 24, 2, 3, 3),    # patruller L4 (op0: walk 2/3)
     29: (29, 32, 8, 9, 9),    # rata petita L4 (op12: walker saltador rapid walk 8/9)
-    30: (22, 0,  13, 13, 13), # estatic L4 (op13: cela 13)
+    30: (22, 0,  13, 14, 14), # estatic L4 (op13: anim 13/14 1:1 DOS)
     31: (28, 32, 10, 11, 11), # walker mitja saltador L4 (op12: walk 10/11)
     32: (30, 0,  12, 12, 12), # aranya L4 (op14: puja i baixa vertical, cela 12)
     33: (8,  16, 14, 15, 15), # peix petit decoratiu d'aigua L4 (op15, swim 14/15, class 0)
@@ -168,6 +168,12 @@ def generate(level_idx, out_path):
         # DOS: centre X i base dels peus. CPC: top-left, PH=32.
         x = (xs[slot] >> 1) - 8
         y = ys[slot] - 32
+        # L3 slot 25 (P25): a staticres.c neix a y=720 (r45, sobre taulell) i
+        # caminant a la dreta passa per sobre del marcador tt=1 de (84,45) i
+        # cau al passadis inferior sense caixa. Baixar-lo 16 px (r46, y=736 ->
+        # cpc_y=704) el situa al terra real on patrulla netament entre col 76 i 84.
+        if level_idx == 2 and slot == 25:
+            y += 16
         rows.append((slot, t, x, y, kind, vx, base, aim, throw))
         n += 1
 

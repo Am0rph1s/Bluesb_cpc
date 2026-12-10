@@ -270,8 +270,8 @@ static i16 en2_fall(Enemy* e, i16 y, u8 kind) {
                 prev_feet <= surf && feet >= surf) {
                 e->y8 = (i16)((surf - ENEMY_HT) << 3);
                 if (kind == 25) {
-                    // 1:1 DOS object_func_op18: yfriction = 2 (hop continu)
-                    e->vy = -32;
+                    // 1:1 DOS object_func_op18: yfriction = 2 (hop continu de 2 px)
+                    e->vy = -40;
                     e->on_ground = 0;
                 } else if (kind == 28 || kind == 29) {
                     // 1:1 DOS object_func_op12 (T27/T29/T31): yfriction = 8 (~18-20 px d'alçada, a l'abast de la caixa)
@@ -283,7 +283,7 @@ static i16 en2_fall(Enemy* e, i16 y, u8 kind) {
                 }
             }
         }
-    } else if ((e->tick & 3) == 0) {
+    } else {
         u8 trow = (u8)((y + ENEMY_HT) >> 4);
         if (trow < s_lv.map_h) {
             u16 cc = (u16)((e->x + 8) >> 3);
@@ -478,10 +478,17 @@ void en2_update(void) {
                 u16 frow = (u16)(((e->y8 >> 3) + ENEMY_HT) >> 4);
                 u16 cchk = (u16)((e->x + (e->dir > 0 ? 24 : -8)) >> 3);
                 if (tile_type(cchk, frow) != 1) e->dir = (i8)-e->dir;
-                e->x = (i16)(e->x + (i16)(e->dir * 3));
+                if (e->dir > 0) {
+                    e->vy += 10;
+                    if (e->vy > 48) e->vy = 48;
+                } else {
+                    e->vy -= 10;
+                    if (e->vy < -48) e->vy = -48;
+                }
+                e->x = (i16)(e->x + (e->vy >> 4));
             }
             e->on_ground = 1;
-            e->vy = 0;
+            if (sp->kind != 19) e->vy = 0;
         } else {
             // WALKERS (Iaia 15, Policia 4, Granger 18, Cambrera 17, Rocker 20):
             if (g_en_nx < 0) { g_en_nx = 0; e->dir = 1; }
@@ -492,7 +499,7 @@ void en2_update(void) {
                 u8 c2row = (u8)((g_en_y + ENEMY_HT - 2) >> 4);
                 u16 ccol = (u16)((e->x + 8) >> 3);
                 u16 pcol = (u16)(ccol + (e->dir > 0 ? 2 : -2));
-                u16 acol = (u16)((g_en_nx + (e->dir > 0 ? ENEMY_W - 1 : 0)) >> 3);
+                u16 acol = (u16)((g_en_nx + (e->dir > 0 ? 11 : 4)) >> 3);
                 u8 bit = (u8)(e->dir > 0 ? 1 : 2);
                 u8 tt_pf = tile_type(pcol, frow);
                 u8 tt_pb = tile_type(pcol, brow);
@@ -524,18 +531,19 @@ void en2_update(void) {
 
         if (!s_proj.kind && !s_proj.cooldown) {
             if (sp->kind == 19) {
-                if ((u16)(g_en_jake_y - g_en_y - 1) < 129u &&
-                    (u16)(g_en_jake_x - e->x + 15) < 31u) {
+                if ((u16)(g_en_jake_y - g_en_y + 60) <= 160u &&
+                    (u16)(g_en_jake_x - e->x + 44) < 89u) {
                     s_proj.kind = 10;
+                    s_proj.cell = 13;
                     s_proj.dir = 8;
                     s_proj.src_off = 4;
                     s_proj.ht = 13;
                     s_proj.row_offset = 0;
                     s_proj.x = (i16)(e->x + 4);
-                    s_proj.y8 = (i16)((g_en_y + 16) << 3);
+                    s_proj.y8 = (i16)((g_en_y + 19) << 3);
                     s_proj.vx = 0;
-                    s_proj.vy = 16;
-                    s_proj.cooldown = 40;
+                    s_proj.vy = 64;
+                    s_proj.cooldown = 20;
                 }
             }
         }
@@ -547,9 +555,7 @@ void en2_update(void) {
     if (s_proj.kind) {
         s_proj.x = (i16)(s_proj.x + (s_proj.vx >> 3));
         s_proj.y8 = (i16)(s_proj.y8 + s_proj.vy);
-        if (s_proj.kind == 10) {
-            if (s_proj.vy < 64) s_proj.vy = (i16)(s_proj.vy + 8);
-        } else if (s_proj.kind != 27) {
+        if (s_proj.kind != 10 && s_proj.kind != 27) {
             i8 vx = (i8)s_proj.vx;
             if (vx > 0 && vx < 96) s_proj.vx = (i16)(vx + 5);
             else if (vx < 0 && vx > -96) s_proj.vx = (i16)(vx - 5);
@@ -559,12 +565,6 @@ void en2_update(void) {
             if ((u16)(s_proj.x - g_en_view_x + 16) > 192u ||
                 (u16)(g_en_y - g_en_view_y + 16) > 176u) {
                 s_proj.kind = 0;
-            } else if (s_proj.kind == 10) {
-                u16 trow = (u16)((g_en_y + s_proj.ht) >> 4);
-                u16 tcol = (u16)((s_proj.x + 4) >> 3);
-                if (trow < s_lv.map_h && is_floor_solid(tcol, trow, 0, 0)) {
-                    s_proj.kind = 0;
-                }
             }
         }
     }
@@ -695,7 +695,7 @@ void en2_draw(void) {
             } else if (e->shoot_timer > (SHOOT_CYCLE_FRAMES - AIM_FRAMES)) {
                 if (sp->kind == 4 || sp->kind == 26) cell = sp->aim_cell;
                 else if (sp->kind == 17 || sp->kind == 21 || sp->kind == 23) cell = sp->throw_cell;
-            } else if (!e->dead && sp->vx && !e->shoot_timer && cell != sp->aim_cell) {
+            } else if (!e->dead && (sp->vx || sp->kind == 22) && !e->shoot_timer && cell != sp->aim_cell) {
                 cell += (u8)((e->tick >> 2) & 1);
             }
             frame = en2_cell(cell, (u8)(e->dir < 0));
@@ -763,7 +763,7 @@ void en2_check_player_hit(void) {
 }
 
 void en2_check_crate_hit(void) {
-    i8 idx = en2_hit_box((i16)((i16)bc_a - 16), 32, (i16)bc_b, (i16)((i16)bc_b + 16), 1);
+    i8 idx = en2_hit_box((i16)((i16)bc_a - 16), 32, (i16)bc_b, (i16)((i16)bc_b + 18), 1);
     bc_r = 0;
     if (idx >= 0) {
         Enemy* e = &s_enemies[(u8)idx];

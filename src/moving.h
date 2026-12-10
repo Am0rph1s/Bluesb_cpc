@@ -110,6 +110,8 @@ void anim_tick_c5(void);
 void carry_abort(void);
 void acid_hurt(i16 vy); // dany d'àcid kind=10 (resident, per estalviar C5)
 void moving_popup_restore(u8 page);
+extern u8 g_popup_timer;
+extern u8 g_popup_drawn[2];
 
 // Bloc de paràmetres per crides bankades amb args/retorn (CP-2.2).
 extern u16 bc_a, bc_b, bc_c, bc_d, bc_e;

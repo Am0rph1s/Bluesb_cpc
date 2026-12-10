@@ -311,6 +311,7 @@ _en2_flip_cell::
     .globl _g_vram_start
     .globl _s_mn_move, _s_mn_jump, _s_mn_page_dx, _s_mn_page_dy, _s_back_page
     .globl _s_carry_kind, _s_carry_drawn
+    .globl _g_popup_timer, _g_popup_drawn, _g_mag_elevators
     .globl _s_invuln_timer, _s_dazed_timer, _s_dying_timer, _s_dance_timer
     .globl _g_en_overlap
     .globl _s_proj, _g_en_jake_x, _g_en_jake_y
@@ -352,6 +353,25 @@ _spr_key_ops::
     or      l
     or      h
     ret     nz
+    ;; M1 v10c: guard de popup / bombolles. Si un popup o bombolla es actiu
+    ;; o dibuixat a qualsevol pagina, cal restaurar Jake (LIFO) abans que
+    ;; moving_popup_restore() i moving_draw() desin s_popup_bg.
+    ld      hl, (_g_popup_drawn)
+    ld      a, (_g_popup_timer)
+    or      l
+    or      h
+    ret     nz
+    ;; M1 v10d: guard d'ascensors/premses/bastides (LIFO, 0 B a C1 i _CODE).
+    ld      hl, #(_g_mag_elevators + 10)
+    ld      de, #15
+    ld      b, #8
+sk_mov_lp$:
+    ld      a, (hl)
+    inc     hl
+    or      (hl)
+    ret     nz
+    add     hl, de
+    djnz    sk_mov_lp$
     ;; M1 v10: amb invulnerabilitat (parpalleig), mareig (estrelletes), mort o
     ;; ball actius, cal flux complet perquè no quedi un segon Jake al fons.
     ld      hl, (_s_dazed_timer)    ;; L = s_dazed_timer, H = s_dying_timer

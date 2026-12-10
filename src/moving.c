@@ -49,6 +49,8 @@ u8 g_level_complete;
 u8 g_checkpoint;
 u8 g_enemy_decomp_cnt;
 u8 s_dance_timer;
+u8 g_popup_timer;
+u8 g_popup_drawn[2];
 
 void moving_update(void) { call_banked(0xC5, BC_UPDATE); }
 

@@ -22,6 +22,7 @@
 
 extern u16 g_vram_start;
 extern u8 g_has_instrument;
+extern u8 g_player_choice;
 extern u8 s_invuln_timer;
 extern u8 s_dying_timer;
 extern u8 s_dazed_timer;
@@ -195,8 +196,11 @@ void hud_init_b(void) {
     u8* p = s_hud_layout;
     for (i = 0; i < PLAY_CHARS; i++) *p++ = 0;
     s_hud_layout[0]  = 1;
-    s_hud_layout[1]  = 3;
-    s_hud_layout[2]  = 4;
+    {
+        u8 face = g_player_choice ? 39 : 3;
+        s_hud_layout[1] = face;
+        s_hud_layout[2] = (u8)(face + 1);
+    }
     s_hud_layout[20] = 5;
     s_hud_layout[21] = 6;
     s_hud_layout[39] = 2;
@@ -228,8 +232,12 @@ void hud_render_b(void) {
         return;
     }
 
-    // Vides 1 digit (maxim real 8).
-    s_hud_layout[4] = (u8)(9 + g_lives_count);
+    // Vides 1 digit (DOS 1:1: mostra lifes_count - 1 -> 2, 1, 0 abans de Game Over).
+    {
+        u8 lv = g_lives_count ? (u8)(g_lives_count - 1) : 0;
+        if (lv > 9) lv = 9;
+        s_hud_layout[4] = (u8)(9 + lv);
+    }
     hud_set_vinyl_digits(g_vinyls_count);
     p = &s_hud_layout[7];
     for (i = 0; i < 5; i++) {

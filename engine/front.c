@@ -426,6 +426,19 @@ static void f_load(const DiskFileDesc* f, u8 bank, const void* dst) {
 // el prejoc; video_init() torna a posar R6=22 en carregar el nivell.
 static void f_crtc_200(void) {
     __asm
+        ;; El GAME pot deixar el CRTC a la pagina oculta 0x8000 despres
+        ;; dun frame de scroll. FRONT sempre dibuixa les pantalles a C000;
+        ;; fixa la pagina visible abans de mostrar splash/mapa.
+        ld      bc, #0xBC0D
+        out     (c), c
+        xor     a
+        ld      b, #0xBD
+        out     (c), a
+        ld      bc, #0xBC0C
+        out     (c), c
+        ld      a, #0x30
+        ld      b, #0xBD
+        out     (c), a
         ld      bc, #0xBC06
         out     (c), c
         ld      bc, #0xBD19

@@ -16,7 +16,7 @@
 // s_lv i hi accedeix com a camps (cap cost de codi extra).
 // ============================================================
 
-// ATENCIO: SDCC empaqueta l'struct sense alineacio (sizeof=77). Els offsets
+// ATENCIO: SDCC empaqueta l'struct sense alineacio (sizeof=78). Els offsets
 // dels camps son contractuals amb tools/pack_level.py i tools/build.py:
 // rooms_off=56, trig_off=69, code_exc_off=71, hud_off=73, gameover_off=75.
 // No inserir-hi camps al mig.
@@ -62,7 +62,7 @@ typedef struct {
     u16 code_exc_off;   // adreca del codi d'excepcions del nivell (C1)
     u16 hud_off;        // adreca de les tires del HUD (C1)
     u16 gameover_off;   // adreca del banner GAME OVER (C1)
-    u8  palette[16];    // 16 colors Gate Array Mode 0
+    u8  mover_half_width; // mig ample de la plataforma activa (px CPC)
 } LevelParams;
 
 extern LevelParams s_lv;

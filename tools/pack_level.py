@@ -766,15 +766,19 @@ def build_level_pkg(level_idx=0, out_dir=None):
     # Valors derivats perque el resident NO faci matematiques de 16 bits:
     prm += struct.pack("<HHH", map_w * 8, map_w * 2, max(0, map_w * 2 - 20))
     # NOTA: SDCC empaqueta LevelParams sense alineacio: room_row_last=68,
-    # trig_off=69, code_exc_off=71, hud_off=73, gameover_off=75 (sizeof=77).
+    # trig_off=69, code_exc_off=71, hud_off=73, gameover_off=75,
+    # mover_half_width=77 (sizeof=78).
     # El blob ha de coincidir-hi. Els camps d'adreces C1 els reescriu build.py
     # segons el layout variable de cada nivell; aqui van valors de llegat.
     prm += bytes(((room_floor_row & 0xFF),))            # room_row_last
     prm += struct.pack("<H", 0x67E8)                   # trig_off (el build el reescriu)
     prm += struct.pack("<H", 0x6950)                   # code_exc_off (el build el reescriu)
     prm += struct.pack("<HH", 0x6000, 0x5AB0)           # hud_off, gameover_off
+    # Geometria del suport actiu. El resident no ha de saber que L5 usa
+    # bastides i la resta d'escenaris fan servir la finestra d'ascensor.
+    prm += bytes((12 if level_idx == 4 else 9,))
     prm += bytes(LEVEL_PALETTES[level_idx])
-    assert len(prm) == 93, len(prm)
+    assert len(prm) == 94, len(prm)
     parm_path = os.path.join(PROJ, "assets", "bbdata", "LEVELPARM%d.BIN" % level_idx)
     with open(parm_path, "wb") as f:
         f.write(bytes(prm))

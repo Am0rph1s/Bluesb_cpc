@@ -1035,8 +1035,8 @@ def build_front(force):
     if bg1 + 240 > 0x8000:
         print("\n[FATAL] FRONT: select+bg passa 0x8000 (sel=0x%04X len=%d). Aprimar." % (sel_zx, sizes["FSELECT"]))
         sys.exit(1)
-    if map_zx + sizes["FMAP"] > 0xC000:
-        print("\n[FATAL] FRONT: mapa passa 0xC000 (map=0x%04X len=%d). Aprimar." % (map_zx, sizes["FMAP"]))
+    if map_zx + sizes["FMAP"] > PAK_SCRATCH_LIMIT:
+        print("\n[FATAL] FRONT: FMAP envaeix el buffer FDC (map=0x%04X len=%d)." % (map_zx, sizes["FMAP"]))
         sys.exit(1)
     dance_base = sel_zx + (sizes["FSELECT"] - DANCE_LEN)
     stick_base = map_zx + (sizes["FMAP"] - STICK_LEN)
@@ -1782,10 +1782,14 @@ PAK_MAGIC       = 0x42
 PAK_VERSION     = 1
 PAK_HDR         = 16
 PAK_DESC        = 8
-PAK_SCRATCH_MAX = (28 * 512) - 128    # 14.208 B: 28 sectors; el FDC en llegeix 14.336 B dins l'scratch de 14.560 B
+PAK_SCRATCH_BASE = 0x8320
+PAK_SCRATCH_LIMIT = 0xBC00  # ASSETS_FDC_BUF a engine/assets_fdc.s
+PAK_SCRATCH_MAX = (28 * 512) - 128
+assert PAK_SCRATCH_BASE + PAK_SCRATCH_MAX <= PAK_SCRATCH_LIMIT, \
+    "Scratch FDC insuficient: 0x%04X..0x%04X" % (PAK_SCRATCH_BASE, PAK_SCRATCH_BASE + PAK_SCRATCH_MAX)
 # ATENCIO: SDCC empaqueta LevelParams sense alineacio (room_row_last=68,
-# trig_off=69, code_exc_off=71; sizeof=73). Els offsets ho han de reflectir.
-LVLPARM_SIZE    = 93                   # mida de LEVELPARMn.BIN (LevelParams v3 + 16B paleta)
+# trig_off=69, code_exc_off=71; mover_half_width=77; sizeof=78).
+LVLPARM_SIZE    = 94                   # mida de LEVELPARMn.BIN (LevelParams v4 + 16B paleta)
 LVLPARM_ROOMS   = 56                   # offset del camp rooms_off dins el bloc
 LVLPARM_DOORS   = 58                   # offset del camp doors_off dins el bloc
 LVLPARM_RESTORE = 60                   # offset del camp restore_off dins el bloc
@@ -1804,11 +1808,11 @@ LEVELS = [
     # ni premses (has_elev=False) ni mecanismes propis encara (has_code=False),
     # pero si 6 sales i 24 portes. Aixi el paquet cap a l'scratch de 14.560 B.
     dict(id=2, tag="L3", song="theme2", doors=24, has_code=False, has_elev=False,
-         has_rooms=True),
+         has_rooms=True, external_c1=True),
     dict(id=3, tag="L4", song="main", doors=20, has_code=False, has_elev=False,
          has_rooms=True),
     dict(id=4, tag="L5", song="theme1", doors=2, has_code=True, has_elev=True,
-         has_rooms=True, frames_base=0x6BC0),
+         has_rooms=True, frames_base=0x6BC0, external_c1=True),
     dict(id=5, tag="L6", song="theme2", doors=6, has_code=True, has_elev=True,
          has_rooms=False, frames_base=0x7000),
 ]
@@ -2004,7 +2008,7 @@ def build_level_packages(force=False):
             if lv["has_code"]:
                 m_data += open(code_data_src, "rb").read()
             # Descriptor de la taula de restore (zona lliure C1:0x76E0..0x76FF,
-            # DESPRES del bloc LEVELPARM de 93 B: 77 struct + 16 paleta).
+            # DESPRES del bloc LEVELPARM de 94 B: 78 struct + 16 paleta).
             m_data[0x76E0 - 0x5000:0x76E2 - 0x5000] = struct.pack(
                 "<H", table_off)
             m_data = bytes(m_data)
@@ -2013,7 +2017,8 @@ def build_level_packages(force=False):
             m_zx, _ = zx0_compress(m_data, classic=True, quick=ZX0_QUICK)
 
             flags = ((1 if lv["has_code"] else 0) | (2 if lv["has_elev"] else 0) |
-                     (4 if lv["has_rooms"] else 0) | 8)
+                     (4 if lv["has_rooms"] else 0) | 8 |
+                     (16 if lv.get("external_c1", False) else 0))
             world_secs = [
                 (0xC4, True, 0x4000, bytes(t_zx), len(t_raw)),
                 (0xC5, True, 0x4000, bytes(map_zx), len(map_raw)),

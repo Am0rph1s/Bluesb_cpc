@@ -173,8 +173,10 @@ void level_params_load(void) {
     // El bloc de parametres del nivell es llegeix del paquet (Banc C1:0x7680)
     // i es queda al resident: la part u8 (geometria, tiles, mides) es usa a
     // cada frame; els valors de 16 bits (start, checkpoint, camera) tambe.
+    // La paleta es consumeix en carregar i no ocupa RAM resident.
     u8 prev = bank_set(0xC1);
     cpct_memcpy(&s_lv, (const void*)0x7680, sizeof(LevelParams));
+    cpct_memcpy(palette_table, (const u8*)0x7680 + sizeof(LevelParams), 16);
     bank_restore(prev);
 }
 
@@ -976,36 +978,32 @@ u8 g_mus_ready = 0; // 1 = player iniciat (la ISR pot sonar). 0 fins al
 // Seccio (8 B): bank, flags (bit0=ZX0), dest(u16), src_off(u16), src_len(u16).
 // Retorna 1 si el fitxer s'ha llegit, el CRC es correcte i el manifest es valid.
 // ============================================================
-static const DiskFileDesc* s_lp_f;
-static u16 s_lp_crc, s_lp_dst, s_lp_off, s_lp_len;
-static u8  s_lp_t, s_lp_ok, s_lp_n, s_lp_i, s_lp_prev;
+static u8  s_last_package_flags;
+static u16 s_lp_dst, s_lp_off, s_lp_len;
+static u8  s_lp_i, s_lp_prev;
 static const u8* s_lp_d;
 
 static u8 load_package(const DiskFileDesc* f, u16 crc) {
     const u8* pak = (const u8*)0x8320;
-    s_lp_f = f;
-    s_lp_crc = crc;
-    s_lp_ok = 0;
-
-    for (s_lp_t = 0; s_lp_t < 3 && !s_lp_ok; s_lp_t++) {
-        if (!fdc_load_file(0xC0, s_lp_f, 0xC0, (void*)0x8320)) continue;
-        if (fdc_crc16(pak, (u16)(s_lp_f->ondisk_bytes - 128)) == s_lp_crc) s_lp_ok = 1;
+    u8 tries;
+    // El parser corre al resident: el scratch fix continua visible quan es
+    // commuten els bancs de destinacio. El FDC nomes fa la lectura fisica.
+    s_last_package_flags = 0;
+    for (tries = 0; tries < 3; ++tries) {
+        if (fdc_load_file(0xC0, f, 0xC0, (void*)pak) &&
+            fdc_crc16(pak, (u16)(f->ondisk_bytes - 128)) == crc) break;
     }
-    if (!s_lp_ok) return 0;
+    if (tries == 3) return 0;
     if (pak[0] != 0x42 || pak[1] != 1) return 0;
-
-    s_lp_n = pak[6];
-    for (s_lp_i = 0; s_lp_i < s_lp_n; s_lp_i++) {
+    s_last_package_flags = pak[3];
+    for (s_lp_i = 0; s_lp_i < pak[6]; s_lp_i++) {
         s_lp_d = pak + 16 + (u16)s_lp_i * 8;
         s_lp_dst = (u16)(s_lp_d[2] | ((u16)s_lp_d[3] << 8));
         s_lp_off = (u16)(s_lp_d[4] | ((u16)s_lp_d[5] << 8));
         s_lp_len = (u16)(s_lp_d[6] | ((u16)s_lp_d[7] << 8));
         s_lp_prev = bank_set(s_lp_d[0]);
-        if (s_lp_d[1] & 1) {
-            zx0_decompress(pak + s_lp_off, (void*)s_lp_dst);
-        } else {
-            cpct_memcpy((void*)s_lp_dst, pak + s_lp_off, s_lp_len);
-        }
+        if (s_lp_d[1] & 1) zx0_decompress(pak + s_lp_off, (void*)s_lp_dst);
+        else cpct_memcpy((void*)s_lp_dst, pak + s_lp_off, s_lp_len);
         bank_restore(s_lp_prev);
     }
     return 1;
@@ -1027,6 +1025,7 @@ static u8 load_package(const DiskFileDesc* f, u16 crc) {
 #define LVLCHS_POOL_OFF     (4 + LVLCHS_N * 3 * 5)
 #define LVLCHS_LEVEL_STRIDE (56 + 40 + 32)
 #define LVLCHS_LEN          862
+#define PAK_FLAG_EXTERNAL_C1 0x10
 
 static u8 s_chs_buf[56];
 static DiskFileDesc s_lvl_desc;
@@ -1087,14 +1086,13 @@ static void load_level_packages(void) {
         if (!load_level_file(lvl, 0)) {
             cpct_setBorder(0x42); while (1) { }
         }
-        // L3 i L5 porten la imatge C1 en un paquet separat (L3C1.PAK, L5C1.PAK) per no
-        // excedir els 28 sectors de WORLD. Els altres nivells la duen dins.
-        if ((lvl == 2 || lvl == 4) && !load_level_file(lvl, 2)) {
+        // El manifest indica si la imatge C1 va en un paquet separat.
+        // El resident no coneix cap ID de nivell concret.
+        if ((s_last_package_flags & PAK_FLAG_EXTERNAL_C1) && !load_level_file(lvl, 2)) {
             cpct_setBorder(0x44); while (1) { }
         }
         // Parametres del nivell (geometria, tiles, start, checkpoint...)
         level_params_load();
-        cpct_memcpy(palette_table, s_lv.palette, 16);
         if (lvl != 0) {
             // Carrega SEMPRE el codi compartit de C6 (L1ENEMI). La
             // comprovacio "0x5A00 == 0xC3" es fragil: aquest byte pot
@@ -1444,7 +1442,7 @@ void main(void) {
 
         if (s_on_ground && s_ground_elevator >= 0) {
             MovingElevator* e = &g_mag_elevators[(u8)s_ground_elevator];
-            i16 hw = (s_lv.level_id == 4) ? SCAFFOLD_HALF_W : ELEVATOR_HALF_W;
+            i16 hw = s_lv.mover_half_width;
             s_ps_px = (i16)(s_px8 >> 3);
             if (s_ps_px + 8 > e->center_x - hw &&
                 s_ps_px + 8 < e->center_x + hw) {

@@ -18,7 +18,7 @@
 _video_init::
         call    _plus_palette_black
         di
-        ld      bc, #0x7F8C
+        ld      bc, #0x7F84
         out     (c), c
 
         ld      hl, #crtc_table
@@ -59,7 +59,7 @@ _crtc_set_display_start::
 
 crtc_table:
         .db  0x3F, 0x28, 0x2E, 0x8E, 0x26, 0x00, 0x16, 0x1F
-        .db  0x00, 0x07, 0x00, 0x00, 0x30, 0x00
+        .db  0x00, 0x07, 0x00, 0x00, 0x20, 0x00
 
 _palette_table::
         .ds 16

@@ -131,7 +131,11 @@ extern u8  g_en_start_byte, g_en_byte_count, g_en_start_row, g_en_row_count;
 
 // Slots fixos de la taula de salts del Banc 5 (engine/bank5_table.s).
 // Font unica (abans duplicats a moving.c): 0x6E00+3k per sempre.
+#ifdef PLUS_BUILD
+#define BC_TABLE   0xC000
+#else
 #define BC_TABLE   0x7FE8
+#endif
 #define BC_UPDATE  ((void*)(BC_TABLE + 0))
 #define BC_RESTORE ((void*)(BC_TABLE + 3))
 #define BC_DRAW    ((void*)(BC_TABLE + 6))

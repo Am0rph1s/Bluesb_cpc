@@ -1,12 +1,11 @@
 ;; ============================================================================
-;; plus_tramp.s -- CPC 6128 Plus RAM trampoline (linked & executed at 0xB000)
-;; 1) Maps main 64K RAM (0x7FC0) and disables internal ROMs (0x7F8C)
-;; 2) Initializes PPI, AY mute, CRTC R0..R13, and unlocks CPC Plus ASIC
+;; plus_tramp.s -- CPC 64K Plus / GX4000 RAM trampoline (linked & executed at 0xB000)
+;; 1) Maps base 64K RAM (0x7FC0) with Upper ROM enabled (0x7F84)
+;; 2) Initializes PPI, AY mute, CRTC R0..R13 (VRAM 0x8000), and unlocks ASIC
 ;; 3) Zeroes ASIC palettes (0x6400..0x643F), sprite regs (0x6000..0x607F),
 ;;    and display control (0x6800..0x6805)
-;; 4) Streams GAME_PLUS.BIN (C0:0x0100), PLUS_LOADER.BIN (C6:0x7000), and
-;;    FRONT_PLUS.BIN (C4:0x4000) from .CPR cartridge banks via Upper ROM
-;; 5) Clears MUS_HOLD_ADDR, sets SP = 0x3FFE, and jumps to GAME_START
+;; 4) Streams GAME_PLUS.BIN -> 0x0100 from .CPR cartridge slot via Upper ROM
+;; 5) Clears MUS_HOLD_ADDR, selects ROM slot 1 (FRONT), SP=0x3FFE -> GAME_START
 ;; ============================================================================
         .module plus_tramp
 
@@ -15,12 +14,6 @@
         .globl PLUS_GAME_SLOT
         .globl PLUS_GAME_SRC
         .globl PLUS_GAME_LEN
-        .globl PLUS_LOADER_SLOT
-        .globl PLUS_LOADER_SRC
-        .globl PLUS_LOADER_LEN
-        .globl PLUS_FRONT_SLOT
-        .globl PLUS_FRONT_SRC
-        .globl PLUS_FRONT_LEN
 
 TR_SLOT = 0xBFE0
 TR_SRC  = 0xBFE2
@@ -113,16 +106,14 @@ tr_unlock_lp:
         ld bc, #0x7FA0
         out (c), c
 
-        ;; Clear 0xBE00..0xBE0F FDC work scratch
+        ;; Clear 0xBE00..0xBE0F work scratch
         ld hl, #0xBE00
         ld de, #0xBE01
         ld bc, #15
         ld (hl), #0
         ldir
 
-        ;; 1. Copy GAME_PLUS.BIN -> C0:0x0100
-        ld bc, #0x7FC0
-        out (c), c
+        ;; 1. Copy GAME_PLUS.BIN -> 0x0100 (64K base RAM)
         ld hl, #PLUS_GAME_SLOT
         ld a, l
         ld hl, #PLUS_GAME_SRC
@@ -130,28 +121,11 @@ tr_unlock_lp:
         ld bc, #PLUS_GAME_LEN
         call copy_cpr
 
-        ;; 2. Copy PLUS_LOADER.BIN -> C6:0x7000
-        ld bc, #0x7FC6
-        out (c), c
-        ld hl, #PLUS_LOADER_SLOT
-        ld a, l
-        ld hl, #PLUS_LOADER_SRC
-        ld de, #0x7000
-        ld bc, #PLUS_LOADER_LEN
-        call copy_cpr
-
-        ;; 3. Copy FRONT_PLUS.BIN -> C4:0x4000
-        ld bc, #0x7FC4
-        out (c), c
-        ld hl, #PLUS_FRONT_SLOT
-        ld a, l
-        ld hl, #PLUS_FRONT_SRC
-        ld de, #0x4000
-        ld bc, #PLUS_FRONT_LEN
-        call copy_cpr
-
-        ;; Restore main RAM (C0), clear MUS_HOLD_ADDR, jump to GAME_START
-        ld bc, #0x7FC0
+        ;; Keep Upper ROM ON with slot 1 (FRONT) active, clear MUS_HOLD_ADDR, jump GAME_START
+        ld a, #0x81
+        ld bc, #0xDF00
+        out (c), a
+        ld bc, #0x7F84
         out (c), c
         xor a
         ld (MUS_HOLD_ADDR), a
@@ -242,7 +216,7 @@ tr_psg_write:
 
 tr_crtc_tbl:
         .db 0x3F, 0x28, 0x2E, 0x8E, 0x26, 0x00, 0x19, 0x1E
-        .db 0x00, 0x07, 0x00, 0x00, 0x30, 0x00
+        .db 0x00, 0x07, 0x00, 0x00, 0x20, 0x00
 
 tr_asic_seq:
         .db 0xFF, 0x00, 0xFF, 0x77, 0xB3, 0x51, 0xA8, 0xD4

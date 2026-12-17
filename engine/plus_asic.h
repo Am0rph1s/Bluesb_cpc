@@ -8,6 +8,24 @@
 #define PLUS_SPR_X_OFF    0     // Calibrat a CPCSyntaxError (Milestone 5)
 #define PLUS_SPR_Y_OFF    0
 
+// Slots fixos de cartutx ROM (.CPR 512 KiB, 64K ROM-first per GX4000 / 464+ / 6128+)
+#define ROM_SLOT_FRONT       1
+#define ROM_SLOT_FSPLASH     2
+#define ROM_SLOT_FMAP        3
+#define ROM_SLOT_PLAYERS     4
+#define ROM_SLOT_MUS0        5
+#define ROM_SLOT_MUS1        6
+#define ROM_SLOT_TILES_BASE  7
+#define ROM_SLOT_ENEMI_BASE  13
+#define ROM_SLOT_BANK5_BASE  19
+
+extern u8  g_rom_tiles_slot;
+extern u8  g_rom_enemi_slot;
+extern u8  g_rom_bank5_slot;
+extern u8  g_rom_mus_slot;
+extern u16 g_rom_song_addr;
+void plus_rom_zx0(u8 slot, const void* src, void* dst);
+
 // Paletes 12-bit ASIC en format cru (RB, 0G): ((R<<4)|B), G
 extern u8 g_plus_bg_pal12[32];
 extern u8 g_plus_spr_pal12[30];

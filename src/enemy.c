@@ -189,7 +189,7 @@ found:
 #endif
 
 #ifdef PLUS_BUILD
-#define s_spawn ((const Spawn*)0x5000)
+#define s_spawn ((const Spawn*)0xF000)
 #else
 #define s_spawn ((const Spawn*)0x4B14)
 #endif
@@ -629,7 +629,7 @@ void en2_draw(void) {
         if (cell >= ENEMY_CELLS) cell = 0;
         {
             u8 flip = (u8)(e->dir < 0);
-            const u8* base = (const u8*)(0x4000u + ((u16)cell << 8));
+            const u8* base = (const u8*)(0xE000u + ((u16)cell << 8));
             u8 s_top = (u8)(4 + (used << 1));
             en2_plus_slot_update(s_top, base, (u8)(cell << 1), flip, sx, sy, 16);
             en2_plus_slot_update((u8)(s_top + 1), base + 128, (u8)((cell << 1) + 1), flip, sx, (i16)(sy + 16), 16);
@@ -648,7 +648,7 @@ void en2_draw(void) {
         i16 psx = (i16)(s_proj.x - cam_x - adj);
         i16 psy = (i16)((s_proj.y8 >> 3) - cam_y);
         u8 pcell = s_proj.cell;
-        const u8* psrc = (const u8*)(0x4000u + ((u16)pcell << 8) + ((u16)s_proj.row_offset << 3));
+        const u8* psrc = (const u8*)(0xE000u + ((u16)pcell << 8) + ((u16)s_proj.row_offset << 3));
         en2_plus_slot_update(14, psrc, pcell, flip, psx, psy, s_proj.ht);
     } else {
         plus_spr_hide(14);

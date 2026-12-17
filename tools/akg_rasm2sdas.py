@@ -447,6 +447,20 @@ def convert(text, module='akgconv'):
             continue
         if not taken:
             continue
+        # Multi-assign RASM amb ':' per a PLY_AKG_Rom (`NAME equ EXPR1 : VAR = EXPR2`)
+        mc = re.match(
+            r'^([A-Za-z_][A-Za-z0-9_]*)\s+(?:equ|=)\s+(.+?)\s*:\s*([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.+)$',
+            s, re.I)
+        if mc:
+            name, e1, var, e2 = mc.group(1), mc.group(2), mc.group(3), mc.group(4)
+            v1 = eval_int(fix_token(e1).strip(), symbols, s)
+            symbols[name] = v1
+            labels_seen.add(name)
+            final.append('%s = 0x%04X%s' % (name, v1, comment))
+            if name == 'PLY_AKG_SaveSp':
+                final.append('PLY_AKG_SaveSP = 0x%04X' % v1)
+            symbols[var] = eval_int(fix_token(e2).strip(), symbols, s)
+            continue
         # RASM `:' separa sentencies. Nomes n'hi ha UNA al player
         # (`L: nop : add hl,bc', placeholder automodificat de 2B): parteix
         # en label + 2 sentencies (reprocessades). Futur: FATAL sorollos.
@@ -502,7 +516,16 @@ def convert(text, module='akgconv'):
         m = re.match(r'^([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.+)$', s)
         if m:
             try:
-                symbols[m.group(1)] = eval_int(fix_token(m.group(2)).strip(), symbols, s)
+                val = eval_int(fix_token(m.group(2)).strip(), symbols, s)
+                symbols[m.group(1)] = val
+                if m.group(1) == 'PLY_AKG_BufferOffset':
+                    continue
+                if m.group(1) == 'PLY_AKG_ROM_BufferSize':
+                    final.append('PLY_AKG_ROM_BufferSize = %d%s' % (val, comment))
+                    continue
+                if 'PLY_AKG_BufferOffset' in m.group(2):
+                    final.append('%s = 0x%04X%s' % (m.group(1), val, comment))
+                    continue
             except ValueError:
                 aliases[m.group(1)] = m.group(2).strip()
         m = re.match(r'^include\s+(.*)$', s, re.I)

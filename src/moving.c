@@ -12,6 +12,12 @@
 #include "sprite.h"
 #include "fdc.h"
 #include "level_params.h"
+#ifdef PLUS_BUILD
+#include "plus_asic.h"
+u8 g_rom_tiles_slot = ROM_SLOT_TILES_BASE;
+u8 g_rom_enemi_slot = ROM_SLOT_ENEMI_BASE;
+u8 g_rom_bank5_slot = ROM_SLOT_BANK5_BASE;
+#endif
 
 
 // Slots fixos de la taula de salts del Banc 5: a moving.h (font unica).
@@ -39,7 +45,13 @@ u8 s_page_conveyor_phase[2];
 // per sequencia, en lloc de fer 'st mod len' per cada span (54 a L2).
 u8 s_anim_pos[24];
 
-void moving_init(void) { call_banked(0xC5, BC_INIT); }
+void moving_init(void) {
+#ifdef PLUS_BUILD
+    call_banked(g_rom_bank5_slot, BC_INIT);
+#else
+    call_banked(0xC5, BC_INIT);
+#endif
+}
 
 u8 g_vinyls_count;
 u8 g_hearts_count;
@@ -52,27 +64,56 @@ u8 s_dance_timer;
 u8 g_popup_timer;
 u8 g_popup_drawn[2];
 
-void moving_update(void) { call_banked(0xC5, BC_UPDATE); }
+void moving_update(void) {
+#ifdef PLUS_BUILD
+    call_banked(g_rom_bank5_slot, BC_UPDATE);
+#else
+    call_banked(0xC5, BC_UPDATE);
+#endif
+}
 
 // anim_tick_c5() viu en ASM natiu a engine/tile_blit.s (0 B d'IX frame).
 
 // 1:1 DOS init_level(): reinicia el MON (plataformes, fases, instrument)
 // sense tocar els comptadors. Es crida al reinici per mort.
-void moving_respawn(void) { call_banked(0xC5, BC_RESPAWN); }
+void moving_respawn(void) {
+#ifdef PLUS_BUILD
+    call_banked(g_rom_bank5_slot, BC_RESPAWN);
+#else
+    call_banked(0xC5, BC_RESPAWN);
+#endif
+}
 
-void moving_popup_restore(u8 page) { bc_a = page; call_banked(0xC5, BC_RESTORE); }
+void moving_popup_restore(u8 page) {
+    bc_a = page;
+#ifdef PLUS_BUILD
+    call_banked(g_rom_bank5_slot, BC_RESTORE);
+#else
+    call_banked(0xC5, BC_RESTORE);
+#endif
+}
 
-// Slots del codi del nivell al Banc 1: la BASE ve del paquet
+// Slots del codi del nivell al Banc 1 / slot ENEMI: la BASE ve del paquet
 // (s_lv.code_exc_off); engine/bank1_table.s hi posa draw a +0, restore a +3 i conveyor a +6.
+#ifdef PLUS_BUILD
+#define LC1_DRAW     ((void*)0xF100u)
+#define LC1_RESTORE  ((void*)0xF103u)
+#define LC1_CONVEYOR ((void*)0xF106u)
+#else
 #define LC1_DRAW     ((void*)(u16)(s_lv.code_exc_off))
 #define LC1_RESTORE  ((void*)(u16)(s_lv.code_exc_off + 3))
 #define LC1_CONVEYOR ((void*)(u16)(s_lv.code_exc_off + 6))
+#endif
 
 void moving_restore(u8 page, u8 force) {
     (void)force;
     if (!s_lv.code_exc_off) return;   // nivell sense codi d'excepcions
     bc_a = page;
+#ifdef PLUS_BUILD
+    call_banked(g_rom_enemi_slot, LC1_RESTORE);
+#else
     call_banked(0xC0, LC1_RESTORE);
+#endif
 }
 
 void moving_draw(u8 page, u16 cam_x4, u16 cam_row) {
@@ -80,53 +121,79 @@ void moving_draw(u8 page, u16 cam_x4, u16 cam_row) {
     bc_a = page;
     bc_b = cam_x4;
     bc_c = cam_row;
+#ifdef PLUS_BUILD
+    call_banked(g_rom_enemi_slot, LC1_DRAW);
+#else
     call_banked(0xC0, LC1_DRAW);
+#endif
 }
 
 void moving_draw_conveyor_tiles(void) {
+#ifdef PLUS_BUILD
+    call_banked(g_rom_bank5_slot, BC_CONVEYOR);
+#else
     call_banked(0xC5, BC_CONVEYOR);
+#endif
 }
 
-i16 moving_conveyor_push(void) { call_banked(0xC5, BC_PUSH); return bc_r; }
+i16 moving_conveyor_push(void) {
+#ifdef PLUS_BUILD
+    call_banked(g_rom_bank5_slot, BC_PUSH);
+#else
+    call_banked(0xC5, BC_PUSH);
+#endif
+    return bc_r;
+}
 
-i8 moving_find_landing(void) { call_banked(0xC5, BC_FIND); return (i8)bc_r; }
+i8 moving_find_landing(void) {
+#ifdef PLUS_BUILD
+    call_banked(g_rom_bank5_slot, BC_FIND);
+#else
+    call_banked(0xC5, BC_FIND);
+#endif
+    return (i8)bc_r;
+}
 
-// Trampolins al modul C6 (slots engine/enemy_table.s @0x5A00+3k; el banc
-// es C6 perque OUT(0x7F00,0xC2) penja la maquina i C3 reboota, 10/26).
-// Tiles via tile_flags/is_floor_solid de main.c (globals via EQU:
-// estalvia duplicar-los aqui, ~200 B de Bloc 0).
-#define EN_SLOT(n) ((void*)(0x5A00 + (n) * 3))
-void enemy_init(void) { call_banked(0xC6, EN_SLOT(3)); }
-void enemy_update(void) { call_banked(0xC6, EN_SLOT(0)); }
-void enemy_restore(u8 page) { bc_a = page; call_banked(0xC6, EN_SLOT(1)); }
+// Trampolins al modul C6 / slot ENEMI ROM (0xC000 en Plus, 0x5A00 en classic)
+#ifdef PLUS_BUILD
+#define EN_BANK      g_rom_enemi_slot
+#define EN_SLOT(n)   ((void*)(0xC000u + (n) * 3))
+#else
+#define EN_BANK      0xC6
+#define EN_SLOT(n)   ((void*)(0x5A00 + (n) * 3))
+#endif
+void enemy_init(void) { call_banked(EN_BANK, EN_SLOT(3)); }
+void enemy_update(void) { call_banked(EN_BANK, EN_SLOT(0)); }
+void enemy_restore(u8 page) { bc_a = page; call_banked(EN_BANK, EN_SLOT(1)); }
 void enemy_draw(u8 page) {
     bc_a = page;
-    call_banked(0xC6, EN_SLOT(2));
+    call_banked(EN_BANK, EN_SLOT(2));
 }
 
 u8 enemy_check_player_hit(i16 px, i16 py, u8 crouch) {
     bc_a = (u16)px;
     bc_b = (u16)py;
     bc_c = (u16)crouch;
-    call_banked(0xC6, EN_SLOT(4));
+    call_banked(EN_BANK, EN_SLOT(4));
     return (u8)bc_r;
 }
 
 // M1: clau del dirty-flag del sprite_restore_player (tot en ASM al pak
 // C6, slot 7: el cost en C al bucle de main() era +223 B d'allocator).
 // mode 0 (check) -> escriu s_spr_clean; mode 1 (save) -> desa la clau.
-void enemy_spr_key(u8 mode) { bc_a = mode; call_banked(0xC6, EN_SLOT(7)); }
+void enemy_spr_key(u8 mode) { bc_a = mode; call_banked(EN_BANK, EN_SLOT(7)); }
 
 u8 enemy_check_crate_hit(i16 cx, i16 cy, i16 cvx) {
     bc_a = (u16)cx;
     bc_b = (u16)cy;
     bc_c = (u16)cvx;
-    call_banked(0xC6, EN_SLOT(5));
+    call_banked(EN_BANK, EN_SLOT(5));
     return (u8)bc_r;
 }
 
 // enemy_room_exit i fdc_crc16 viuen en ASM natiu a engine/tile_blit.s.
 
+#ifndef PLUS_BUILD
 // --- Carregador FDC banquet (F1) ---
 #define FDC_BANK_BASE 0x8000
 #define FDC_BANK_ENTRY ((u8(*)(u8, const DiskFileDesc*, u8, void*))FDC_BANK_BASE)
@@ -185,5 +252,6 @@ u8 fdc_load_file(u8 home_bank, const DiskFileDesc* d, u8 bk, void* ad) {
     *(volatile u8*)0xBE0A |= 0x80;
     return FDC_BANK_ENTRY(home_bank, (const DiskFileDesc*)file_d, bk, ad);
 }
+#endif
 
 

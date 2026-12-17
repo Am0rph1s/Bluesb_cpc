@@ -15,8 +15,11 @@
 #define LEVEL_ID 0
 #endif
 
-// --- Dades del mateix Banc 1 --------------------------------------------
-#if LEVEL_ID == 4
+// --- Dades del mateix Banc 1 / ROM slot ENEMI ----------------------------
+#ifdef PLUS_BUILD
+#define LC_FRAMES_BASE  ((const u8*)0xF680)   // ELEV/PRESS/SCAFFOLD/LIFT6 en ROM
+#define LC_BG_BASE      ((u8*)0x7800)         // buffers de fons en RAM fixa
+#elif LEVEL_ID == 4
 #define LC_FRAMES_BASE  ((const u8*)0x6BC0)   // SCAFFOLD.BIN a C1:0x6BC0
 #define LC_BG_BASE      ((u8*)0x6E00)         // buffers de fons
 #elif LEVEL_ID == 5
@@ -39,7 +42,11 @@ extern MovingElevator g_mag_elevators[MAG_MOVER_COUNT];
 static u16 s_mover_dst[2][MAG_MOVER_COUNT];
 #if LEVEL_ID == 4
 static i8  s_scaffold_slot[2][MAG_MOVER_COUNT];
+#ifdef PLUS_BUILD
+static const u16 s_scaff_slot_off[4] = { 0, 264, 528, 792 };
+#else
 static const u16 s_scaff_slot_off[4] = { 0, 528, 1056, 1584 };
+#endif
 #endif
 extern LevelParams s_lv;          // parametres del nivell (RAM baixa)
 
@@ -95,10 +102,18 @@ void lc_elev_restore_c(void) {
 #if LEVEL_ID == 4
         {
             u8 slot = (u8)s_scaffold_slot[page][idx];
+#ifdef PLUS_BUILD
+            bg_addr = (u16)((u16)LC_BG_BASE + s_scaff_slot_off[slot & 3]);
+#else
             bg_addr = (u16)((u16)LC_BG_BASE + s_scaff_slot_off[slot & 3] + (page ? 264 : 0));
+#endif
         }
 #else
+#ifdef PLUS_BUILD
+        bg_addr = (u16)(LC_BG_BASE + (u16)idx * LC_BG_SIZE);
+#else
         bg_addr = (u16)(LC_BG_BASE + (u16)idx * (2u * LC_BG_SIZE) + (u16)page * LC_BG_SIZE);
+#endif
 #endif
         g_moving_background = bg_addr;
         g_moving_span = e->drawn_byte_count[page];
@@ -149,10 +164,18 @@ void lc_elev_draw_c(void) {
 #if LEVEL_ID == 4
         if (next_scaffold_slot >= 4) continue;
         s_scaffold_slot[page][i] = (i8)next_scaffold_slot;
+#ifdef PLUS_BUILD
+        g_moving_background = (u16)((u16)LC_BG_BASE + s_scaff_slot_off[next_scaffold_slot]);
+#else
         g_moving_background = (u16)((u16)LC_BG_BASE + s_scaff_slot_off[next_scaffold_slot] + (page ? 264 : 0));
+#endif
         next_scaffold_slot++;
 #else
+#ifdef PLUS_BUILD
+        g_moving_background = (u16)(LC_BG_BASE + (u16)i * LC_BG_SIZE);
+#else
         g_moving_background = (u16)(LC_BG_BASE + (u16)i * (2u * LC_BG_SIZE) + (u16)page * LC_BG_SIZE);
+#endif
 #endif
 #if LEVEL_ID == 4
         g_moving_sprite = (u16)(LC_FRAMES_BASE + (((u16)start_row << 4) + ((u16)start_row << 3)) + (start_byte << 1));

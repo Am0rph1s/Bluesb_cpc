@@ -1,8 +1,8 @@
 ;; ============================================================================
 ;; plus_asic.s -- CPC Plus ASIC helpers in resident _CODE (0x0100..0x3FFF)
 ;; All ASIC page (0x7FB8) accesses run with DI, never read from 0x4000..0x7FFF
-;; while ASIC is mapped, and restore 0x7FA0 + (_g_bank) before EI.
-;; Sprite 128B nibble data is staged at central RAM 0xBA00..0xBA7F first.
+;; while ASIC is mapped, and unmap via 0x7FA0 before EI.
+;; Sprite 128B nibble data is staged at resident _plus_stage first.
 ;; ============================================================================
         .module plus_asic
         .optsdcc -mz80 sdcccall(1)
@@ -39,10 +39,9 @@
         .globl _plus_set_split
         .globl _plus_set_pri
 
-PLUS_STAGE = 0xBA00
+.area _DATA
 
-        .area _DATA
-
+_plus_stage:        .ds 256
 _g_plus_bg_pal12::  .ds 32
 _g_plus_spr_pal12:: .ds 30
 _g_plus_hud_pal12:: .ds 32
@@ -73,9 +72,6 @@ asic_enter:
 asic_exit:
         ld bc, #0x7FA0
         out (c), c
-        ld a, (_g_bank)
-        ld b, #0x7F
-        out (c), a
         ei
         ret
 
@@ -243,7 +239,7 @@ _plus_spr_apply::
 ;; (~1.4 scanlines DI per burst) so PRI raster IRQs are never delayed.
 ;; ----------------------------------------------------------------------------
 _plus_spr_upload::
-        ld de, #PLUS_STAGE
+        ld de, #_plus_stage
         xor a
         ld (up_row), a
 
@@ -343,7 +339,7 @@ up_row_next:
         and #0x01
         add a, a                ;; C = phase*2 (0 or 2)
         ld c, a
-        ld de, #PLUS_STAGE
+        ld de, #_plus_stage
         ld a, (_g_grate_left)
         add a, a
         ld (up_gr_xlo), a
@@ -382,7 +378,7 @@ up_gr_skip:
 
 up_copy_asic:
         ;; Phase 2: copy PLUS_STAGE (256B) -> ASIC sprite slot in 16 x 16B DI bursts
-        ld hl, #PLUS_STAGE
+        ld hl, #_plus_stage
         ld a, (_g_plus_spr_slot)
         and #0x0F
         add a, #0x40

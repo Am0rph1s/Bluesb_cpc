@@ -114,9 +114,6 @@ isr_split:
         ld      (0x6800), a
         ld      bc, #0x7FA0
         out     (c), c
-        ld      a, (_g_bank)
-        ld      b, #0x7F
-        out     (c), a
         pop     de
         jp      isr_done
 
@@ -136,9 +133,6 @@ isr_split_bg:
         ld      (0x6800), a
         ld      bc, #0x7FA0
         out     (c), c
-        ld      a, (_g_bank)
-        ld      b, #0x7F
-        out     (c), a
 
         ;; 50 Hz = 6 ticks de 300 Hz per frame
         ld      hl, #_g_ticks

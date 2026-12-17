@@ -86,11 +86,11 @@ static void hud_blit_columns(void) __naked {
     __asm
         push ix
 #ifdef PLUS_BUILD
-        ; Split-Screen CPC Plus: HUD sempre fix a 0x8000 (SSA = 0x2000),
-        ; fila 0 a 0x8000 i fila 1 a 0x8050 sense g_vram_start ni wrap.
-        ld   hl, #0x8000
+        ; Split-Screen CPC Plus 64K: HUD sempre fix a 0xC000 RAM base (SSA = 0x3000),
+        ; fila 0 a 0xC000 i fila 1 a 0xC050 sense g_vram_start ni wrap.
+        ld   hl, #0xC000
         ld   (_s_cur_off20), hl
-        ld   hl, #0x8050
+        ld   hl, #0xC050
         ld   (_s_cur_off21), hl
 #else
         ; --- 1. Calcular offsets de video per a sy=20 i sy=21 ---
@@ -298,6 +298,13 @@ void gameover_banner_b(void) __naked {
         and  #0x03
         ld   h, a
         add  hl, hl
+#ifdef PLUS_BUILD
+        ld   a, #0x80
+        add  a, h
+        ld   d, a
+        ld   e, l                   ;; DE = VRAM(y=0) a 0x8000
+        ld   hl, #0x7800            ;; copiat previament des de ROM_SLOT_ENEMI:0xFA00
+#else
         ld   a, (_bc_a)
         or   a
         ld   a, #0xC0
@@ -308,6 +315,7 @@ void gameover_banner_b(void) __naked {
         ld   d, a
         ld   e, l                   ;; DE = VRAM(y=0)
         ld   hl, (_s_lv + 75)       ;; HL = s_lv.gameover_off
+#endif
         ld   b, #34
     go_row$:
         push bc

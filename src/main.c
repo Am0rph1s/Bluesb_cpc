@@ -16,7 +16,7 @@
 #include "front.h"
 #include "mus.h"
 #ifdef PLUS_BUILD
-#include "plus_disk_tables.h"
+#include "plus_rom_addrs.h"
 #include "plus_asic.h"
 #elif defined(DANDANATOR_BUILD)
 #include "ddn_disk_tables.h"
@@ -172,10 +172,12 @@ typedef struct {
     u8 dst_row;
 } LevelDoor;
 
+#ifndef PLUS_BUILD
 const u16 g_crc_fdc = CRC_FDC; // stub FDC: verifica l'scratch (moving.c)
 const u16 g_len_fdc = 785; // FDC.BIN sencer (sense header); ha de coincidir
                            // amb l'obj generat (si el motor creix i el CRC
                            // falla -> white-hang: actualitzar aqui)
+#endif
 
 void start(void) {
     __asm
@@ -190,18 +192,14 @@ void start(void) {
 // i cap cost de codi extra per llegir-los.
 LevelParams s_lv;
 
+#ifndef PLUS_BUILD
 void level_params_load(void) {
     u8 prev = bank_set(0xC1);
     cpct_memcpy(&s_lv, (const void*)0x7680, sizeof(LevelParams));
-#ifdef PLUS_BUILD
-    // Nomes guarda a RAM; ASIC s'actualitza a palette_restore() quan el nivell ja es renderitzat
-    cpct_memcpy(g_plus_bg_pal12, (const void*)0x7780, 32);
-    cpct_memcpy(g_plus_spr_pal12, (const void*)0x77A0, 30);
-#else
     cpct_memcpy(palette_table, (const u8*)0x7680 + sizeof(LevelParams), 16);
-#endif
     bank_restore(prev);
 }
+#endif
 
 // get_trig_byte, tile_type, tile_flags i is_floor_solid viuen en ASM natiu
 // a engine/tile_blit.s (0 B d'IX frame).
@@ -316,7 +314,7 @@ static void repaint_both_buffers(void) {
     g_popup_drawn[0] = 0;
     g_popup_drawn[1] = 0;
     s_page_conveyor_phase[0] = (u8)(s_conveyor_phase + 0x80);
-    g_vram_base_hi = 0xC0;
+    g_vram_base_hi = 0x80;
     s_back_page = 0;
     if (s_in_room) {
         render_room(0);
@@ -324,10 +322,10 @@ static void repaint_both_buffers(void) {
         render_all(g_cam_x4, g_cam_row);
     }
     hud_render(0, 1);
-    crtc_set_display_start((u16)(0x3000 + g_vram_start));
+    crtc_set_display_start((u16)(0x2000u + g_vram_start));
     cpc_wait_vsync_start();
     plus_set_scroll(s_plus_sscr);
-    plus_set_split(159, 0x2000);
+    plus_set_split(159, 0x3000u);
     g_plus_pri_phase = 0;
     plus_set_pri(158);
     g_plus_hud_split = 1;
@@ -420,7 +418,11 @@ static void check_doors(void) {
     u8 j_row = (u8)(((s_py8 >> 3) + PH - 1) >> 4);
     u8 i, prev;
     const LevelDoor* d;
+#ifdef PLUS_BUILD
+    prev = bank_set(g_rom_bank5_slot);
+#else
     prev = bank_set(0xC1);
+#endif
     d = (const LevelDoor*)(u16)s_lv.doors_off;
     for (i = 0; i < s_lv.door_count; i++, d++) {
         if (d->src_col == j_col && d->src_row == j_row) {
@@ -790,7 +792,11 @@ extern void acid_hurt_o(void);
 extern void game_pause_o(void);
 void acid_hurt(i16 vy) {
     bc_a = (u16)vy;
+#ifdef PLUS_BUILD
+    call_banked(ROM_SLOT_MUS0, (void*)acid_hurt_o);
+#else
     call_banked(0xC0, (void*)acid_hurt_o);
+#endif
 }
 
 static u8 anim_step(u8 speed, u8 max_idx) {
@@ -1089,6 +1095,72 @@ static u8 g_keep_counters; // 1 = la propera carrega conserva comptadors
 u8 g_mus_ready = 0; // 1 = player iniciat (la ISR pot sonar). 0 fins al
                     // primer mus_init: evita Play sobre C1 buit (reboot).
 
+#ifdef PLUS_BUILD
+
+static void load_level_packages(void) {
+    static const u8 lvl_mus_slot[6] = {
+        ROM_SLOT_MUS0, ROM_SLOT_MUS0, ROM_SLOT_MUS1,
+        ROM_SLOT_MUS0, ROM_SLOT_MUS0, ROM_SLOT_MUS1
+    };
+    static const u16 lvl_song_addr[6] = {
+        PLUS_SONG_MAIN_ADDR, PLUS_SONG_THEME1_ADDR, PLUS_SONG_THEME2_ADDR,
+        PLUS_SONG_MAIN_ADDR, PLUS_SONG_THEME1_ADDR, PLUS_SONG_THEME2_ADDR
+    };
+    u8 lvl = g_map_level;
+    u8 prev;
+    if (lvl >= 6) lvl = 5;
+    g_rom_tiles_slot = (u8)(ROM_SLOT_TILES_BASE + lvl);
+    g_rom_enemi_slot = (u8)(ROM_SLOT_ENEMI_BASE + lvl);
+    g_rom_bank5_slot = (u8)(ROM_SLOT_BANK5_BASE + lvl);
+    g_rom_mus_slot = lvl_mus_slot[lvl];
+    g_rom_song_addr = lvl_song_addr[lvl];
+
+    prev = bank_set(g_rom_bank5_slot);
+    cpct_memcpy(&s_lv, (const void*)0xE000u, sizeof(LevelParams));
+    cpct_memcpy(g_plus_bg_pal12, (const void*)0xE0A0u, 32);
+    cpct_memcpy(g_plus_spr_pal12, (const void*)0xE0C0u, 30);
+    zx0_decompress((const void*)0xE600u, (void*)0x4000u);
+    zx0_decompress((const void*)(*(const u16*)0xE0E0u), (void*)(u16)s_lv.rooms_off);
+    bank_restore(prev);
+
+    video_init();
+}
+
+static void restore_level_tiles(void) {
+    u8 prev = bank_set(g_rom_bank5_slot);
+    const u8* e = (const u8*)0xE180u;
+    u16 n = *(const u16*)e;
+    e += 2;
+    while (n--) {
+        u8 col = e[0];
+        u8 row = e[1];
+        u8 tile = e[2];
+        e += 3;
+        ((u8*)0x4000u)[((u16)row << 7) + col] = tile;
+    }
+
+    e = (const u8*)(u16)s_lv.restore_off;
+    n = *(const u16*)e;
+    e += 2;
+    while (n--) {
+        u16 off = *(const u16*)e;
+        u8 tile = e[2];
+        e += 3;
+        ((u8*)(u16)s_lv.rooms_off)[off] = tile;
+    }
+    bank_restore(prev);
+}
+
+extern void gameover_o(void);
+static void draw_gameover_banner(u8 page) {
+    u8 prev = bank_set(g_rom_enemi_slot);
+    cpct_memcpy((void*)0x7800u, (const void*)0xFA00u, 1360);
+    bank_restore(prev);
+    bc_a = page;
+    call_banked(ROM_SLOT_MUS0, (void*)gameover_o);
+}
+
+#else
 // ============================================================
 // Carregador generic de paquets de nivell (docs/LEVEL_PACKAGE.md)
 // ------------------------------------------------------------
@@ -1319,6 +1391,7 @@ static void load_front_bank(void) {
     }
     if (!ok) { cpct_setBorder(0x4C); while (1) { } }
 }
+#endif
 
 static u8  s_mn_sv_lives, s_mn_sv_hearts, s_mn_sv_vinyls, s_mn_sv_keep, s_mn_last_ticks;
 i8  s_mn_move;   // M1: sense static (l'ASM del pak C6 el llegeix: _spr_key_ops)
@@ -1330,19 +1403,29 @@ u16 s_mn_dsx, s_mn_dsy;      // M1: sense static (_spr_key_ops)
 
 void main(void) {
     cpct_memset((void*)CRT_DATA_START, 0, CRT_DATA_LEN);
+#ifdef PLUS_BUILD
+    g_bank = ROM_SLOT_FRONT;
+#else
     g_bank = 0xC0;
+#endif
     cpct_memcpy((void*)CRT_IDATA_DST, (void*)CRT_IDATA_SRC, CRT_IDATA_LEN);
     stack_canary_init();
     cpc_install_isr();
 
+#ifndef PLUS_BUILD
     fdc_motor_off();
     fdc_load_file(0xC0, 0, 0, 0);
+#endif
 
     g_map_level = 0;
     g_front_map_only = 0;
     while (1) {
         {
+#ifdef PLUS_BUILD
+            u8 prev = bank_set(ROM_SLOT_FRONT);
+#else
             u8 prev = bank_set(0xC4);
+#endif
             if (g_front_map_only) {
                 g_front_map_only = 0;
                 ((void(*)(void))FRONT_MAP)();
@@ -1369,8 +1452,8 @@ void main(void) {
     mus_init();
 
 #ifdef PLUS_BUILD
-    cpct_memset((void*)0xC000, 0x00, 0x4000);
-    cpct_memset((void*)0x8000, 0xCF, 0x4000);
+    cpct_memset((void*)0x8000, 0x00, 0x4000);
+    cpct_memset((void*)0xC000, 0xCF, 0x4000);
 #else
     cpct_memset((void*)0xC000, 0xFF, 0x4000);
     cpct_memset((void*)0x8000, 0xFF, 0x4000);
@@ -1440,7 +1523,11 @@ void main(void) {
             }
             s_up_prev = s_mn_up_key;
         }
+#ifdef PLUS_BUILD
+        if (KEY_DOWN(Key_P)) call_banked(ROM_SLOT_MUS0, (void*)game_pause_o);
+#else
         if (KEY_DOWN(Key_P)) call_banked(0xC0, (void*)game_pause_o);
+#endif
 #undef KEY_DOWN
 
         if (s_dazed_timer || s_dance_timer || s_dying_timer) {
@@ -1520,14 +1607,14 @@ void main(void) {
                     g_mus_ready = 0;
 #ifdef PLUS_BUILD
                     plus_disable_split();
-#endif
+                    palette_black();
+                    crtc_set_display_start(0x2000);
+                    s_back_page = 0;
+                    g_vram_base_hi = 0x80;
+#else
                     palette_black();
                     crtc_set_display_start(0x3000);
                     load_front_bank();
-#ifdef PLUS_BUILD
-                    s_back_page = 0;
-                    g_vram_base_hi = 0xC0;
-#else
                     s_back_page = 1;
                     g_vram_base_hi = 0x80;
 #endif
@@ -1718,7 +1805,7 @@ void main(void) {
         s_mn_last_ticks = g_ticks;
 
         // Fase C: commit atomic en blanking abans de scanline 0
-        crtc_set_display_start((u16)(0x3000u + g_vram_start));
+        crtc_set_display_start((u16)(0x2000u + g_vram_start));
         plus_set_scroll(s_plus_sscr);
 
         dbg_border(0x4C);
@@ -1743,13 +1830,14 @@ void main(void) {
 
         dbg_border(0x52);
         {
-            u8 prev_b = bank_set(PLAYER_FRAMES_BANK);
+            u8 prev_b = bank_set(ROM_SLOT_PLAYERS);
             i16 cam_x = (i16)g_cam_x_px;
             i16 cam_y = (i16)g_cam_y_px;
             if (s_climb_prev != 3 && (s_dying_timer || !(s_invuln_timer & 2))) {
                 i16 px_s = (i16)(s_ps_px - cam_x);
                 i16 py_s = (i16)(s_ps_py - cam_y);
-                const u8* fbase = (const u8*)(PLAYER_FRAMES_BASE + ((u16)s_mn_cur << 8) - ((u16)s_mn_cur << 4));
+                const u8* fbase = (const u8*)((g_player_choice ? 0xDC00u : 0xC000u) +
+                                              ((u16)s_mn_cur << 8) - ((u16)s_mn_cur << 4));
                 u8 grate_flag = g_grate_enable ? (u8)(0x80 | (g_grate_phase_x & 1)) : 0;
                 u8 grate_hash = g_grate_enable
                     ? (u8)(0x80 | ((g_grate_phase_x & 1) << 6) | ((g_grate_left & 7) << 3) | (g_grate_right & 7))
@@ -1773,7 +1861,7 @@ void main(void) {
                     u8 gh = (!s_carry_state && g_grate_enable)
                         ? (u8)(0x80 | ((g_grate_phase_x & 1) << 6) | ((g_grate_left & 7) << 3) | (g_grate_right & 7))
                         : 0;
-                    plus_put_c7_slot(2, (const u8*)0x7A20u, (i16)(cx - cam_x), (i16)(cy - cam_y), 16,
+                    plus_put_c7_slot(2, (const u8*)0xF800u, (i16)(cx - cam_x), (i16)(cy - cam_y), 16,
                                      0, gf, &s_plus_carry_key[0], 0x20u, &s_plus_carry_grate, gh);
                 }
                 plus_spr_hide(3);
@@ -1788,17 +1876,17 @@ void main(void) {
                     plus_spr_hide(2);
                     plus_spr_hide(3);
                 } else {
-                    plus_put_c7_slot(2, (const u8*)0x7AA0u, (i16)(bsx + 4), (i16)(bsy - 28), 16,
+                    plus_put_c7_slot(2, (const u8*)0xF880u, (i16)(bsx + 4), (i16)(bsy - 28), 16,
                                      0, 0, &s_plus_carry_key[0], 0x21u, (void*)0, 0);
-                    plus_put_c7_slot(3, (const u8*)0x7B20u, (i16)(bsx + 4), (i16)(bsy - 12), 12,
+                    plus_put_c7_slot(3, (const u8*)0xF900u, (i16)(bsx + 4), (i16)(bsy - 12), 12,
                                      0, 0, &s_plus_carry_key[1], 0x22u, (void*)0, 0);
                 }
             } else if (s_carry_kind == 8) {
                 i16 ux = (i16)(s_ps_px - cam_x);
                 i16 uy = (i16)(s_ps_py - 31 - cam_y);
-                plus_put_c7_slot(2, (const u8*)0x7B80u, ux, uy, 16,
+                plus_put_c7_slot(2, (const u8*)0xF960u, ux, uy, 16,
                                  0, 0, &s_plus_carry_key[0], 0x23u, (void*)0, 0);
-                plus_put_c7_slot(3, (const u8*)0x7C00u, ux, (i16)(uy + 16), 16,
+                plus_put_c7_slot(3, (const u8*)0xF9E0u, ux, (i16)(uy + 16), 16,
                                  0, 0, &s_plus_carry_key[1], 0x24u, (void*)0, 0);
             } else {
                 plus_spr_hide(2);
@@ -1806,7 +1894,7 @@ void main(void) {
             }
 
             if (g_plus_bubble_on) {
-                plus_put_c7_slot(15, (const u8*)0x7C80u, (i16)(g_plus_bubble_wx - 2 - cam_x),
+                plus_put_c7_slot(15, (const u8*)0xFA60u, (i16)(g_plus_bubble_wx - 2 - cam_x),
                                  (i16)(g_plus_bubble_wy - 4 - cam_y), 16, 0, 0,
                                  &s_plus_bub_key, 0x25u, (void*)0, 0);
             } else if (s_plus_bub_key != 0xFFFFu) {
@@ -1827,7 +1915,7 @@ void main(void) {
         }
 
         s_back_page = 0;
-        g_vram_base_hi = 0xC0;
+        g_vram_base_hi = 0x80;
         s_pending_x = 0;
         s_pending_y = 0;
 #else
@@ -2006,14 +2094,14 @@ void main(void) {
                 g_mus_ready = 0;
 #ifdef PLUS_BUILD
                 plus_disable_split();
-#endif
+                palette_black();
+                crtc_set_display_start(0x2000);
+                s_back_page = 0;
+                g_vram_base_hi = 0x80;
+#else
                 palette_black();
                 crtc_set_display_start(0x3000);
                 load_front_bank();
-#ifdef PLUS_BUILD
-                s_back_page = 0;
-                g_vram_base_hi = 0xC0;
-#else
                 s_back_page = 1;
                 g_vram_base_hi = 0x80;
 #endif

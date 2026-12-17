@@ -1,49 +1,100 @@
 #!/usr/bin/env python3
 """
-build_plus.py - Empaquetador CPC 6128 Plus ("Full ASIC", cartutx .CPR 512 KiB).
+build_plus.py - Empaquetador natiu 64K ROM-first (GX4000 / CPC 464+ / CPC 6128+).
 
-Genera tots els artefactes intermedis a obj/plus/ (sense tocar bluesb.dsk ni
-obj/) i escriu el cartutx RIFF 'AMS!' final a bluesb_plus.cpr.
+Genera tots els artefactes intermedis sota obj/plus/ (sense tocar bluesb.dsk ni
+obj/) i escriu el cartutx RIFF 'AMS!' final a bluesb_plus.cpr (32 slots x 16 KiB).
 """
 import os
 import re
 import sys
-import shutil
 import struct
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 PROJ = os.path.dirname(HERE)
 sys.path.insert(0, HERE)
 
+import akg_rasm2sdas  # noqa: E402
 import build  # noqa: E402
-import build_dandanator as bddn  # noqa: E402
 from ihx2bin import convert_ihx  # noqa: E402
 from zx0pkg.zx0 import zx0_compress  # noqa: E402
 
 SLOT_SIZE = 16384
 ROM_SLOTS = 32
-ROM_SIZE = ROM_SLOTS * SLOT_SIZE  # 524288 B
+ROM_SIZE = ROM_SLOTS * SLOT_SIZE  # 524288 B (512 KiB)
+
+# Mapa fix de slots ROM (.CPR)
+ROM_SLOT_BOOT = 0
+ROM_SLOT_FRONT = 1
+ROM_SLOT_FSPLASH = 2
+ROM_SLOT_FMAP = 3
+ROM_SLOT_PLAYERS = 4
+ROM_SLOT_MUS0 = 5
+ROM_SLOT_MUS1 = 6
+ROM_SLOT_TILES_BASE = 7    # 7..12
+ROM_SLOT_ENEMI_BASE = 13   # 13..18
+ROM_SLOT_BANK5_BASE = 19   # 19..24
+
+# Adreces fixes en Upper ROM (0xC000..0xFFFF)
+ADDR_GAME_IN_SLOT0 = 0x0400  # 0xC400 via Upper ROM slot 0
+
+FRONT_CODE_LOC = 0xC000
+FRONT_DATA_LOC = 0x7D80
+FRONT_DANCE_LOC = 0xCA00
+FRONT_STICK_LOC = 0xF000
+
+FSPLASH_ADDR = 0xC000
+FSELECT_ADDR = 0xD200
+FMAP_ADDR = 0xC000
+
+JAKE_ROM_ADDR = 0xC000
+ELWOOD_ROM_ADDR = 0xDC00
+EXTRA_ROM_ADDR = 0xF800
+
+MUS_PLAYER_LOC = 0xC000
+MUS_PLAYER_RAM_BUF = 0x7E80
+HUD_CODE_LOC = 0xD400
+HUD_DATA_LOC = 0x7500
+HUD_STRIPS_ADDR = 0xD800
+SONG_INTRO_ADDR = 0xDC00
+SONG_MAIN_ADDR = 0xE820
+SONG_THEME1_ADDR = 0xEE80
+SONG_THEME2_ADDR = 0xDC00
+
+ENEMY_CODE_LOC = 0xC000
+ENEMY_DATA_LOC = 0x7580
+ENEMY_FRAMES_ADDR = 0xE000
+ENEMY_SPAWN_ADDR = 0xF000
+LEVELCODE_LOC = 0xF100
+LEVELCODE_DATA_LOC = 0x7780
+MACHINERY_ADDR = 0xF680
+GAMEOVER_ROM_ADDR = 0xFA00
+
+BANK5_CODE_LOC = 0xC000
+BANK5_DATA_LOC = 0x7480
+LV_PARM_ADDR = 0xE000
+LV_BGPAL_ADDR = 0xE0A0
+LV_SPRPAL_ADDR = 0xE0C0
+LV_RTZX_PTR_ADDR = 0xE0E0
+LV_DOORS_ADDR = 0xE100
+LV_RESTORE_ADDR = 0xE180
+LV_ROOMREST_ADDR = 0xE540
+LV_MAPZX_ADDR = 0xE600
 
 PLUS_OBJ = os.path.join(PROJ, "obj", "plus")
 PLUS_ASSETS = os.path.join(PROJ, "assets", "plus")
 BBDATA = os.path.join(PROJ, "assets", "bbdata")
-TARGET_LOADER_LEN = 785
-LVLCHS_MB_OFF = 0x1D00
-LVLCHS_LEN = 862
-DANCE_LEN = 9600
-STICK_LEN = 1184
-LC1_DATA_BASE = 0x7700
 
 GAME_ASM = [
-    "engine/cpc_hardware.s",
+    "engine/cpc_hardware_plus.s",
     "engine/zx0_decompress.s",
     "engine/video_plus.s",
     "engine/isr_plus.s",
     "engine/sprite_plus.s",
     "engine/plus_asic.s",
-    "engine/moving_blit.s",
-    "engine/tile_blit.s",
-    "engine/mus.s",
+    "engine/moving_blit_plus.s",
+    "engine/tile_blit_plus.s",
+    "engine/mus_plus.s",
 ]
 GAME_C = [
     "src/render.c",
@@ -62,8 +113,10 @@ def ensure_plus_assets():
         "ELEV_P.BIN", "PRESS_P.BIN", "SCAFFOLD_P.BIN", "LIFT6_P.BIN",
     ]
     for l in range(6):
-        need += [f"TILESETP{l}.BIN", f"LEVEL_BG_{l}.PAL12", f"LEVEL_SPR_{l}.PAL12",
-                 f"ENEMIP{l+1}.BIN", f"GAMEOVER_P{l}.BIN"]
+        need += [
+            f"TILESETP{l}.BIN", f"LEVEL_BG_{l}.PAL12", f"LEVEL_SPR_{l}.PAL12",
+            f"ENEMIP{l+1}.BIN", f"GAMEOVER_P{l}.BIN",
+        ]
     if any(not os.path.exists(os.path.join(PLUS_ASSETS, n)) for n in need):
         print("[PLUS] Generant assets/plus/* amb gen_plus_assets.py...")
         import gen_plus_assets
@@ -78,6 +131,23 @@ def write_if_changed(path, text):
     return False
 
 
+def assemble_rel(src_rel_path, out_name, force=False):
+    src = os.path.join(PROJ, src_rel_path)
+    rel = os.path.join(PLUS_OBJ, out_name)
+    if force or build.is_stale(rel, [src]):
+        build.run([build.SDASZ80, "-plosgff", rel, src])
+        build.mark_fresh(rel, [src])
+    return rel
+
+
+def zx0_cached(raw_bytes, cache_path, deps, quick=True):
+    if build.is_stale(cache_path, deps):
+        z, _ = zx0_compress(bytes(raw_bytes), classic=True, quick=quick)
+        open(cache_path, "wb").write(bytes(z))
+        build.mark_fresh(cache_path, deps)
+    return open(cache_path, "rb").read()
+
+
 def gen_hud_pal_header():
     raw = open(os.path.join(PLUS_ASSETS, "HUD_P.PAL12"), "rb").read()
     assert len(raw) == 32, len(raw)
@@ -89,141 +159,25 @@ def gen_hud_pal_header():
     write_if_changed(os.path.join(PLUS_OBJ, "plus_hud_pal.h"), "\n".join(lines) + "\n")
 
 
-def assemble_rel(src_rel_path, out_name, force=False):
-    src = os.path.join(PROJ, src_rel_path)
-    rel = os.path.join(PLUS_OBJ, out_name)
-    if force or build.is_stale(rel, [src]):
-        build.run([build.SDASZ80, "-plosgff", rel, src])
-        build.mark_fresh(rel, [src])
-    return rel
-
-
-def build_plus_loader(equ_map_path=None, force=False):
-    rel_ap = assemble_rel("engine/assets_plus.s", "assets_plus.rel", force=force)
-    obj = os.path.join(PROJ, "obj")
-    fdc_rel = os.path.join(obj, "fdc.rel")
-    if not os.path.exists(fdc_rel):
-        build.build_fdcbank(force)
-    g_mus_hold = 0x380E
-    g_bank = 0x3800
-    if equ_map_path and os.path.exists(equ_map_path):
-        syms = build.map_symbols(equ_map_path)
-        g_mus_hold = syms.get("_g_mus_hold", g_mus_hold)
-        g_bank = syms.get("_g_bank", g_bank)
-    hold_s = os.path.join(PLUS_OBJ, "plus_fdc_hold.s")
-    hold_rel = os.path.join(PLUS_OBJ, "plus_fdc_hold.rel")
-    hold_txt = (
-        "    .module fdc_hold\n"
-        "    .globl MUS_HOLD\n"
-        "    .globl GBANK_ADDR\n"
-        "MUS_HOLD = 0x%04X\n"
-        "GBANK_ADDR = 0x%04X\n" % (g_mus_hold, g_bank)
-    )
-    hold_chg = write_if_changed(hold_s, hold_txt)
-    if force or hold_chg or not os.path.exists(hold_rel):
-        build.run([build.SDASZ80, "-plosgff", hold_rel, hold_s])
-    ihx = os.path.join(PLUS_OBJ, "plus_loader.ihx")
-    build.run([
-        build.SDCC, "-mz80", "--no-std-crt0",
-        "--code-loc", "0x%04X" % build.FDC_BANK_BASE,
-        "--data-loc", "0x%04X" % build.FDC_BANK_DATA,
-        fdc_rel, rel_ap, hold_rel, "-o", ihx,
-    ])
-    mp = os.path.join(PLUS_OBJ, "plus_loader.map")
-    syms = build.map_symbols(mp)
-    if syms.get("_fdc_load_file") != build.FDC_BANK_BASE:
-        print("[FATAL] PLUS_LOADER _fdc_load_file=0x%04X != 0x%04X" % (
-            syms.get("_fdc_load_file", 0), build.FDC_BANK_BASE))
-        sys.exit(1)
-    bp = os.path.join(PLUS_OBJ, "PLUS_LOADER.BIN")
-    mlen = build.image_length(mp, build.FDC_BANK_BASE)
-    convert_ihx(ihx, bp, start_addr=build.FDC_BANK_BASE, max_length=mlen)
-    raw = open(bp, "rb").read()
-    if len(raw) > TARGET_LOADER_LEN:
-        print("[FATAL] PLUS_LOADER.BIN (%d B) > %d B!" % (len(raw), TARGET_LOADER_LEN))
-        sys.exit(1)
-    padded = raw + b"\x00" * (TARGET_LOADER_LEN - len(raw))
-    open(bp, "wb").write(padded)
-    print("PLUS_LOADER: %d B codi+dades (pad %d B)" % (len(raw), len(padded)))
-    return padded
-
-
-def pack_front_and_players(force=False):
-    out = {}
-    for tag, fname in (("JAKE", "JAKE_P.BIN"), ("ELWOOD", "ELWOOD_P.BIN")):
-        src = os.path.join(PLUS_ASSETS, fname)
-        dst = os.path.join(PLUS_OBJ, tag + "_P.ZX0")
-        if force or build.is_stale(dst, [src]):
-            z, _ = zx0_compress(open(src, "rb").read(), classic=True, quick=True)
-            open(dst, "wb").write(bytes(z))
-            build.mark_fresh(dst, [src])
-        out[tag] = open(dst, "rb").read()
-
-    for tag, bname, tail in (
-        ("FSPLASH", "SPLASH_P.BIN", None),
-        ("FSELECT", "SELECT_P.BIN", "DANCE20_P.BIN"),
-        ("FMAP", "MAP_P.BIN", "MAPSTICK_P.BIN"),
-    ):
-        src = os.path.join(PLUS_ASSETS, bname)
-        deps = [src] + ([os.path.join(PLUS_ASSETS, tail)] if tail else [])
-        dst = os.path.join(PLUS_OBJ, tag + "_P.ZX0")
-        if force or build.is_stale(dst, deps):
-            z, _ = zx0_compress(open(src, "rb").read(), classic=True, quick=True)
-            blob = bytes(z)
-            if tail:
-                blob += open(os.path.join(PLUS_ASSETS, tail), "rb").read()
-            open(dst, "wb").write(blob)
-            build.mark_fresh(dst, deps)
-        out[tag] = open(dst, "rb").read()
-    return out
-
-
-def gen_plus_disk_tables(entries, fdc_crc=0):
-    lines = ["#ifndef PLUS_DISK_TABLES_H", "#define PLUS_DISK_TABLES_H", '#include "fdc.h"',
-             "#define CRC_FDC 0x%04X" % fdc_crc, ""]
-    names = ("JAKE", "ELWOOD", "FRONT", "MUSBANK", "FSPLASH", "FSELECT", "FMAP")
-    for n in names:
-        if n in entries:
-            slot, foff, plen, crc = entries[n]
-            var = n.lower()
-            lines.append("static const u8 g_%s_chs[3] = {0x%02X, 0x%02X, 0x%02X};" % (
-                var, slot, foff & 0xFF, (foff >> 8) & 0xFF))
-            lines.append("static const DiskFileDesc g_file_%s = { %d, 2, g_%s_chs };" % (
-                var, plen + 128, var))
-            lines.append("#define CRC_%s 0x%04X" % (n, crc))
-        else:
-            var = n.lower()
-            lines.append("static const u8 g_%s_chs[3] = {1, 0, 0};" % var)
-            lines.append("static const DiskFileDesc g_file_%s = { 128, 2, g_%s_chs };" % (var, var))
-            lines.append("#define CRC_%s 0x0000" % n)
+def gen_plus_rom_addrs_header():
+    lines = [
+        "#ifndef PLUS_ROM_ADDRS_H",
+        "#define PLUS_ROM_ADDRS_H",
+        "#define PLUS_FSPLASH_ADDR     0x%04Xu" % FSPLASH_ADDR,
+        "#define PLUS_FSELECT_ADDR     0x%04Xu" % FSELECT_ADDR,
+        "#define PLUS_FMAP_ADDR        0x%04Xu" % FMAP_ADDR,
+        "#define PLUS_SONG_INTRO_ADDR  0x%04Xu" % SONG_INTRO_ADDR,
+        "#define PLUS_SONG_MAIN_ADDR   0x%04Xu" % SONG_MAIN_ADDR,
+        "#define PLUS_SONG_THEME1_ADDR 0x%04Xu" % SONG_THEME1_ADDR,
+        "#define PLUS_SONG_THEME2_ADDR 0x%04Xu" % SONG_THEME2_ADDR,
+    ]
+    for tag, fn in (("fsplash", "SPLASH_P.PAL12"), ("fselect", "SELECT_P.PAL12"), ("fmap", "MAP_P.PAL12")):
+        pal = open(os.path.join(PLUS_ASSETS, fn), "rb").read()
+        assert len(pal) == 32
+        lines.append("static const u8 g_pal_%s[32] = {%s};" % (
+            tag, ",".join("0x%02X" % b for b in pal)))
     lines.append("#endif")
-    return "\n".join(lines) + "\n"
-
-
-def gen_plus_front_tables(entries):
-    lines = ["#ifndef PLUS_FRONT_TABLES_H", "#define PLUS_FRONT_TABLES_H", '#include "fdc.h"', ""]
-    pals = {
-        "FSPLASH": "SPLASH_P.PAL12",
-        "FSELECT": "SELECT_P.PAL12",
-        "FMAP": "MAP_P.PAL12",
-    }
-    for n in ("MUSBANK", "FSPLASH", "FSELECT", "FMAP"):
-        if n in entries:
-            slot, foff, plen, crc = entries[n]
-        else:
-            slot, foff, plen, crc = (1, 0, 0, 0)
-        var = n.lower()
-        lines.append("static const u8 g_%s_chs[3] = {0x%02X, 0x%02X, 0x%02X};" % (
-            var, slot, foff & 0xFF, (foff >> 8) & 0xFF))
-        lines.append("static const DiskFileDesc g_file_%s = { %d, 2, g_%s_chs };" % (
-            var, plen + 128, var))
-        lines.append("#define CRC_%s 0x%04X" % (n, crc))
-        if n in pals:
-            pal = open(os.path.join(PLUS_ASSETS, pals[n]), "rb").read()
-            lines.append("static const u8 g_pal_%s[32] = {%s};" % (
-                var, ",".join("0x%02X" % b for b in pal)))
-    lines.append("#endif")
-    return "\n".join(lines) + "\n"
+    write_if_changed(os.path.join(PLUS_OBJ, "plus_rom_addrs.h"), "\n".join(lines) + "\n")
 
 
 def gen_plus_crt_addrs(map_path):
@@ -242,20 +196,123 @@ def gen_plus_crt_addrs(map_path):
                 s_data or 0x3800, l_data or 0, s_init or 0x3800, s_idst or 0x3800, l_init or 0))
 
 
+def link_rom_bin(rel_path, tag, code_loc, out_bin, extra_labels=()):
+    ihx = os.path.join(PLUS_OBJ, tag + ".ihx")
+    mp = os.path.join(PLUS_OBJ, tag + ".map")
+    build.run([
+        build.SDCC, "-mz80", "--no-std-crt0",
+        "--code-loc", "0x%04X" % code_loc, rel_path, "-o", ihx,
+    ])
+    cs, cl = build.map_area(mp, "CODE")
+    assert cs == code_loc and cl is not None
+    convert_ihx(ihx, out_bin, start_addr=code_loc, max_length=cl)
+    labels = {}
+    if extra_labels:
+        lst = os.path.splitext(rel_path)[0] + ".lst"
+        want = set(extra_labels)
+        for line in open(lst, "r", encoding="latin1"):
+            m = re.match(r"^\s*([0-9A-Fa-f]{4,8})\s+\d+\s+(\w+):\s*$", line)
+            if m and m.group(2) in want:
+                labels[m.group(2)] = code_loc + int(m.group(1), 16)
+        if len(labels) < len(want):
+            syms = build.map_symbols(mp)
+            for k in want:
+                if k not in labels and k in syms:
+                    labels[k] = syms[k]
+    return cl, labels
+
+
+def build_music_rom(force=False):
+    conv = os.path.join(PROJ, "tools", "akg_rasm2sdas.py")
+    psrc_orig = os.path.join(PROJ, build.MUS_PLAYER_SRC)
+    ps_gen = os.path.join(PLUS_OBJ, "player_akg_rom.s")
+    prel = os.path.join(PLUS_OBJ, "player_akg_rom.rel")
+    pbin = os.path.join(PLUS_OBJ, "player_akg_rom.bin")
+
+    if force or build.is_stale(ps_gen, [psrc_orig, conv]):
+        raw_txt = open(psrc_orig, "rb").read().decode("latin1")
+        hdr = (
+            "PLY_AKG_HARDWARE_CPC = 1\n"
+            "PLY_AKG_Rom = 1\n"
+            "PLY_AKG_ROM_Buffer = #%04X\n" % MUS_PLAYER_RAM_BUF
+        )
+        out_s, _, _ = akg_rasm2sdas.convert(hdr + raw_txt, module="player_akg_rom")
+        open(ps_gen, "w", encoding="latin1").write(out_s)
+        build.mark_fresh(ps_gen, [psrc_orig, conv])
+
+    if force or build.is_stale(prel, [ps_gen]):
+        build.run([build.SDASZ80, "-plosgff", prel, ps_gen])
+        build.mark_fresh(prel, [ps_gen])
+
+    psize, plabels = link_rom_bin(
+        prel, "musplayer_rom", MUS_PLAYER_LOC, pbin,
+        extra_labels=("PLY_AKG_Init", "PLY_AKG_Play", "PLY_AKG_Stop"),
+    )
+    assert MUS_PLAYER_LOC + psize <= HUD_CODE_LOC, (hex(MUS_PLAYER_LOC + psize), hex(HUD_CODE_LOC))
+    for k in ("PLY_AKG_Init", "PLY_AKG_Play", "PLY_AKG_Stop"):
+        assert k in plabels, (k, plabels)
+
+    mus_ext_s = os.path.join(PLUS_OBJ, "plus_mus_ext.s")
+    mus_ext_txt = (
+        "    .module plus_mus_ext\n"
+        "    .globl _akg_init\n_akg_init = 0x%04X\n"
+        "    .globl _akg_play\n_akg_play = 0x%04X\n"
+        "    .globl _akg_stop\n_akg_stop = 0x%04X\n"
+        "    .globl _g_rom_song_intro_addr\n_g_rom_song_intro_addr = 0x%04X\n" % (
+            plabels["PLY_AKG_Init"], plabels["PLY_AKG_Play"],
+            plabels["PLY_AKG_Stop"], SONG_INTRO_ADDR,
+        )
+    )
+    write_if_changed(mus_ext_s, mus_ext_txt)
+    mus_ext_rel = os.path.join(PLUS_OBJ, "plus_mus_ext.rel")
+    if force or build.is_stale(mus_ext_rel, [mus_ext_s]):
+        build.run([build.SDASZ80, "-plosgff", mus_ext_rel, mus_ext_s])
+        build.mark_fresh(mus_ext_rel, [mus_ext_s])
+
+    song_specs = (
+        ("intro", build.MUS_INTRO_SRC, SONG_INTRO_ADDR),
+        ("main", build.MUS_MAIN_SRC, SONG_MAIN_ADDR),
+        ("theme1", build.MUS_THEME1_SRC, SONG_THEME1_ADDR),
+        ("theme2", build.MUS_THEME2_SRC, SONG_THEME2_ADDR),
+    )
+    songs = {}
+    for tag, src_rel, addr in song_specs:
+        src_p = os.path.join(PROJ, src_rel)
+        s_s = os.path.join(PLUS_OBJ, f"song_plus_{tag}.s")
+        s_rel = os.path.join(PLUS_OBJ, f"song_plus_{tag}.rel")
+        s_bin = os.path.join(PLUS_OBJ, f"song_plus_{tag}.bin")
+        if force or build.is_stale(s_s, [src_p, conv]):
+            txt, _, _ = akg_rasm2sdas.convert(open(src_p, "rb").read().decode("latin1"), module="song_" + tag)
+            open(s_s, "w", encoding="latin1").write(txt)
+            build.mark_fresh(s_s, [src_p, conv])
+        if force or build.is_stale(s_rel, [s_s]):
+            build.run([build.SDASZ80, "-plosgff", s_rel, s_s])
+            build.mark_fresh(s_rel, [s_s])
+        slen, _ = link_rom_bin(s_rel, f"mussong_plus_{tag}", addr, s_bin)
+        assert addr + slen <= 0x10000, (tag, hex(addr + slen))
+        songs[tag] = open(s_bin, "rb").read()
+
+    print("AKG ROM: player=%d B (0x%04X..0x%04X), songs=%s" % (
+        psize, MUS_PLAYER_LOC, MUS_PLAYER_LOC + psize,
+        {k: len(v) for k, v in songs.items()},
+    ))
+    return open(pbin, "rb").read(), songs, mus_ext_rel
+
+
 def build_plus_bank_equ(resident_map):
     syms = build.map_symbols(resident_map)
     lines = [".module plus_bank_equ"]
-    bank_local = ("moving_bank_", "_bc_update", "_bc_restore", "_bc_draw",
-                  "_bc_push", "_bc_find", "_bc_init", "_bc_conveyor",
-                  "_en2_", "_en_", "_s_hud_strips", "_s_enemies", "_s_bg_")
+    bank_local = (
+        "moving_bank_", "_bc_update", "_bc_restore", "_bc_draw",
+        "_bc_push", "_bc_find", "_bc_init", "_bc_conveyor",
+        "_en2_", "_en_", "_s_hud_strips", "_s_enemies", "_s_bg_",
+    )
     for name in sorted(syms):
         if name.startswith(("s__", "l__", "FRONT_")):
             continue
         if name.startswith(bank_local):
             continue
         lines.append(".globl %s\n%s = 0x%04X" % (name, name, syms[name]))
-    if "_hud_try_copy" not in syms:
-        lines.append(".globl _hud_try_copy\n_hud_try_copy = 0x0000")
     lines.append(".area _CODE")
     p = os.path.join(PLUS_OBJ, "plus_bank_equ.s")
     equ_chg = write_if_changed(p, "\n".join(lines) + "\n")
@@ -265,8 +322,7 @@ def build_plus_bank_equ(resident_map):
     return p, rel
 
 
-def compile_and_link_game(force=False):
-    obj = os.path.join(PROJ, "obj")
+def compile_and_link_game(mus_ext_rel, force=False):
     objs = []
     for s in GAME_ASM:
         b = os.path.splitext(os.path.basename(s))[0]
@@ -275,17 +331,20 @@ def compile_and_link_game(force=False):
         src = os.path.join(PROJ, c)
         b = os.path.splitext(os.path.basename(c))[0]
         rel = os.path.join(PLUS_OBJ, b + "_plus.rel")
-        deps = [src, os.path.join(PROJ, "engine", "plus_asic.h"),
-                os.path.join(PLUS_OBJ, "plus_disk_tables.h"),
-                os.path.join(PLUS_OBJ, "plus_crt_addrs.h")]
+        deps = [
+            src,
+            os.path.join(PROJ, "engine", "plus_asic.h"),
+            os.path.join(PROJ, "engine", "front.h"),
+            os.path.join(PLUS_OBJ, "plus_rom_addrs.h"),
+            os.path.join(PLUS_OBJ, "plus_crt_addrs.h"),
+        ]
         if force or c == "src/main.c" or build.is_stale(rel, deps):
             build.run([build.SDCC, "-DPLUS_BUILD", "-I" + PLUS_OBJ] +
                       build.INCLUDES + build.CFLAGS + ["-c", src, "-o", rel])
             build.mark_fresh(rel, deps)
         objs.append(rel)
 
-    for eq in ("mus_ext.rel", "enemy_ext.rel"):
-        objs.append(os.path.join(obj, eq))
+    objs.append(mus_ext_rel)
     objs.append(os.path.join(PLUS_OBJ, "plus_hud_ext.rel"))
 
     ihx = os.path.join(PLUS_OBJ, "bluesb_plus.ihx")
@@ -295,63 +354,125 @@ def compile_and_link_game(force=False):
     mlen = build.image_length(mp, 0x0100)
     bp = os.path.join(PLUS_OBJ, "GAME_PLUS.BIN")
     convert_ihx(ihx, bp, start_addr=0x0100, max_length=mlen)
+    assert ADDR_GAME_IN_SLOT0 + os.path.getsize(bp) <= SLOT_SIZE, os.path.getsize(bp)
     syms = build.map_symbols(mp)
-    return bp, syms, mp
+    return open(bp, "rb").read(), syms, mp
 
 
 def build_hud_bank_plus(equ_rel, force=False):
-    obj = os.path.join(PROJ, "obj")
-    hb_base, hb_data = 0x4C01, 0x4FCB
     hb_src = os.path.join(PROJ, "src", "hud_bank.c")
     hb_rel = os.path.join(PLUS_OBJ, "hud_bank_plus.rel")
-    hdrs = [os.path.join(PROJ, "engine", "plus_asic.h"),
-            os.path.join(PLUS_OBJ, "plus_hud_pal.h"),
-            os.path.join(PROJ, "src", "moving.h")]
+    hdrs = [
+        os.path.join(PROJ, "engine", "plus_asic.h"),
+        os.path.join(PLUS_OBJ, "plus_hud_pal.h"),
+        os.path.join(PROJ, "src", "moving.h"),
+    ]
     if force or build.is_stale(hb_rel, [hb_src] + hdrs):
         build.run([build.SDCC, "-DPLUS_BUILD", "-I" + PLUS_OBJ] +
                   build.INCLUDES + build.CFLAGS + ["-c", hb_src, "-o", hb_rel])
         build.mark_fresh(hb_rel, [hb_src] + hdrs)
     ihx = os.path.join(PLUS_OBJ, "hudbank_plus.ihx")
-    build.run([build.SDCC, "-mz80", "--no-std-crt0",
-               "--code-loc", "0x%04X" % hb_base, "--data-loc", "0x%04X" % hb_data,
-               hb_rel, equ_rel, os.path.join(obj, "enemy_ext.rel"), "-o", ihx])
+    build.run([
+        build.SDCC, "-mz80", "--no-std-crt0",
+        "--code-loc", "0x%04X" % HUD_CODE_LOC, "--data-loc", "0x%04X" % HUD_DATA_LOC,
+        hb_rel, equ_rel, "-o", ihx,
+    ])
     mp = os.path.join(PLUS_OBJ, "hudbank_plus.map")
     cs, cl = build.map_area(mp, "CODE")
     ds, dl = build.map_area(mp, "DATA")
-    assert cs is not None and cs + cl <= hb_data, (hex(cs), hex(cs + cl), hex(hb_data))
-    assert ds is not None and ds + dl <= 0x5000, (hex(ds), hex(ds + dl))
+    assert cs is not None and cs + cl <= HUD_STRIPS_ADDR, (hex(cs + cl), hex(HUD_STRIPS_ADDR))
+    assert ds is not None and ds + dl <= 0x7580, (hex(ds + dl), "0x7580")
     bp = os.path.join(PLUS_OBJ, "hud_bank_plus.bin")
-    convert_ihx(ihx, bp, start_addr=hb_base, max_length=cl)
+    convert_ihx(ihx, bp, start_addr=HUD_CODE_LOC, max_length=cl)
     hb_syms = {}
     for line in open(hb_rel, encoding="latin1"):
         m = re.match(r"S (\S+) Def([0-9A-Fa-f]+)", line.strip())
         if m:
-            hb_syms[m.group(1)] = hb_base + int(m.group(2), 16)
-    need = {"_hud_init_o": "_hud_init_b", "_hud_render_o": "_hud_render_b",
-            "_gameover_o": "_gameover_banner_b", "_acid_hurt_o": "_acid_hurt_b",
-            "_game_pause_o": "_game_pause_b"}
+            hb_syms[m.group(1)] = HUD_CODE_LOC + int(m.group(2), 16)
+    need = {
+        "_hud_init_o": "_hud_init_b", "_hud_render_o": "_hud_render_b",
+        "_gameover_o": "_gameover_banner_b", "_acid_hurt_o": "_acid_hurt_b",
+        "_game_pause_o": "_game_pause_b",
+    }
     txt = "    .module plus_hud_ext\n" + "".join(
-        "    .globl %s\n%s = 0x%04X\n" % (o, o, hb_syms[n]) for o, n in need.items())
+        "    .globl %s\n%s = 0x%04X\n" % (o, o, hb_syms[n]) for o, n in need.items()
+    )
     ext_s = os.path.join(PLUS_OBJ, "plus_hud_ext.s")
-    write_if_changed(ext_s, txt)
+    chg = write_if_changed(ext_s, txt)
     ext_rel = os.path.join(PLUS_OBJ, "plus_hud_ext.rel")
-    build.run([build.SDASZ80, "-plosgff", ext_rel, ext_s])
-    return bp, ext_rel
+    if chg or not os.path.exists(ext_rel):
+        build.run([build.SDASZ80, "-plosgff", ext_rel, ext_s])
+    return open(bp, "rb").read(), chg
+
+
+def build_plus_enemycode(equ_rel, force=False):
+    et_rel = assemble_rel("engine/enemy_table_plus.s", "enemy_table_plus.rel", force=force)
+    vdir = os.path.join(PROJ, "obj", "lvl0")
+    src = os.path.join(PROJ, "src", "enemy.c")
+    rel = os.path.join(PLUS_OBJ, "enemy_plus.rel")
+    hdrs = [
+        os.path.join(PROJ, "engine", "plus_asic.h"),
+        os.path.join(vdir, "level_pkg.h"),
+        os.path.join(vdir, "enemy_spawn.h"),
+        os.path.join(PROJ, "src", "enemy.h"),
+    ]
+    if force or build.is_stale(rel, [src] + hdrs):
+        build.run([build.SDCC, "-DPLUS_BUILD", "-I" + vdir] +
+                  build.INCLUDES + build.CFLAGS_ENEMY + ["-c", src, "-o", rel])
+        build.mark_fresh(rel, [src] + hdrs)
+    ihx = os.path.join(PLUS_OBJ, "enemybank_plus.ihx")
+    build.run([
+        build.SDCC, "-mz80", "--no-std-crt0",
+        "--code-loc", "0x%04X" % ENEMY_CODE_LOC, "--data-loc", "0x%04X" % ENEMY_DATA_LOC,
+        et_rel, rel, equ_rel, "-o", ihx,
+    ])
+    mp = os.path.join(PLUS_OBJ, "enemybank_plus.map")
+    cs, cl = build.map_area(mp, "CODE")
+    ds, dl = build.map_area(mp, "DATA")
+    assert ds is not None and ds + dl <= 0x7780, (hex(ds), hex(ds + dl), "0x7780")
+    assert cs is not None and cs + cl <= ENEMY_FRAMES_ADDR, (hex(cs), hex(cs + cl), hex(ENEMY_FRAMES_ADDR))
+    bp = os.path.join(PLUS_OBJ, "ENEMYCODE_PLUS.BIN")
+    convert_ihx(ihx, bp, start_addr=ENEMY_CODE_LOC, max_length=cl)
+    print("ENEMYCODE_PLUS: %d B codi (0x%04X..0x%04X), %d B dades (0x%04X..0x%04X)" % (
+        cl, cs, cs + cl, dl, ds, ds + dl,
+    ))
+    return open(bp, "rb").read()
+
+
+def build_plus_levelcode(lid, equ_rel, force=False):
+    obj = os.path.join(PROJ, "obj")
+    vdir = os.path.join(obj, "lvl%d" % lid)
+    pdir = os.path.join(PLUS_OBJ, "lvl%d" % lid)
+    os.makedirs(pdir, exist_ok=True)
+    b1_rel = os.path.join(obj, "bank1_table.rel")
+    c_src = os.path.join(PROJ, "src", "level_code.c")
+    c_rel = os.path.join(pdir, "level_code_plus.rel")
+    if force or build.is_stale(c_rel, [c_src]):
+        build.run([build.SDCC, "-DPLUS_BUILD", f"-DLEVEL_ID={lid}", "-I" + vdir] +
+                  build.INCLUDES + build.CFLAGS + ["-c", c_src, "-o", c_rel])
+        build.mark_fresh(c_rel, [c_src])
+    ihx = os.path.join(pdir, "levelcode_plus.ihx")
+    build.run([
+        build.SDCC, "-mz80", "--no-std-crt0",
+        "--code-loc", "0x%04X" % LEVELCODE_LOC, "--data-loc", "0x%04X" % LEVELCODE_DATA_LOC,
+        b1_rel, c_rel, equ_rel, "-o", ihx,
+    ])
+    mp = os.path.join(pdir, "levelcode_plus.map")
+    cs, cl = build.map_area(mp, "CODE")
+    ds, dl = build.map_area(mp, "DATA")
+    assert cs is not None and cs + cl <= MACHINERY_ADDR, (lid, hex(cs + cl), hex(MACHINERY_ADDR))
+    assert ds is not None and ds + dl <= 0x7800, (lid, hex(ds + dl), "0x7800")
+    bp = os.path.join(pdir, "LEVELCODE_PLUS.BIN")
+    convert_ihx(ihx, bp, start_addr=LEVELCODE_LOC, max_length=cl)
+    return open(bp, "rb").read()
 
 
 def build_plus_bank5(lid, equ_rel, force=False):
     vdir = os.path.join(PROJ, "obj", "lvl%d" % lid)
     pdir = os.path.join(PLUS_OBJ, "lvl%d" % lid)
     os.makedirs(pdir, exist_ok=True)
-    tbl_s = os.path.join(vdir, "bank5_table.s")
-    if not os.path.exists(tbl_s):
-        tbl_s = os.path.join(PROJ, "engine", "bank5_table.s")
-    tbl_rel = os.path.join(pdir, "bank5_table.rel")
-    if force or build.is_stale(tbl_rel, [tbl_s]):
-        build.run([build.SDASZ80, "-plosgff", tbl_rel, tbl_s])
-        build.mark_fresh(tbl_rel, [tbl_s])
+    tbl_rel = assemble_rel("engine/bank5_table_plus.s", "bank5_table_plus.rel", force=force)
 
-    # Copia moving_bank.c + level_pkg.h del nivell dins pdir (SDCC resol "" des del dir del .c)
     c_src = os.path.join(pdir, "moving_bank.c")
     hdr_dst = os.path.join(pdir, "level_pkg.h")
     src_orig = os.path.join(PROJ, "src", "moving_bank.c")
@@ -368,285 +489,35 @@ def build_plus_bank5(lid, equ_rel, force=False):
                   build.INCLUDES + build.CFLAGS + ["-c", c_src, "-o", c_rel])
         build.mark_fresh(c_rel, [c_src] + hdrs)
 
-    base = build.c5_code_base(lid)
     ihx = os.path.join(pdir, "bank5_plus.ihx")
     mp = os.path.join(pdir, "bank5_plus.map")
-
-    def link_b5(dloc):
-        build.run([build.SDCC, "-mz80", "--no-std-crt0",
-                   "--code-loc", "0x%04X" % base, "--data-loc", "0x%04X" % dloc,
-                   tbl_rel, c_rel, equ_rel, "-o", ihx])
-        return build.map_area(mp, "CODE")
-
-    cs, cl = link_b5(0x7F80)
-    if cs is not None:
-        dloc = (cs + cl + 7) & 0xFFF8
-        assert dloc < build.BANK5_TABLE, (lid, hex(cs + cl), hex(build.BANK5_TABLE))
-        cs, cl = link_b5(dloc)
+    build.run([
+        build.SDCC, "-mz80", "--no-std-crt0",
+        "--code-loc", "0x%04X" % BANK5_CODE_LOC, "--data-loc", "0x%04X" % BANK5_DATA_LOC,
+        tbl_rel, c_rel, equ_rel, "-o", ihx,
+    ])
+    cs, cl = build.map_area(mp, "CODE")
     ds, dl = build.map_area(mp, "DATA")
-    assert ds + dl <= build.BANK5_TABLE, (lid, hex(ds + dl), hex(build.BANK5_TABLE))
+    assert cs is not None and cs + cl <= LV_PARM_ADDR, (lid, hex(cs + cl), hex(LV_PARM_ADDR))
+    assert ds is not None and ds + dl <= 0x7500, (lid, hex(ds + dl), "0x7500")
+    syms = build.map_symbols(mp)
+    assert syms.get("_bc_update") == BANK5_CODE_LOC, (lid, syms.get("_bc_update"))
+    assert syms.get("_bc_respawn") == BANK5_CODE_LOC + 21, (lid, syms.get("_bc_respawn"))
     bp = os.path.join(pdir, "BANK5_PLUS.BIN")
-    convert_ihx(ihx, bp, start_addr=base, max_length=0x8000 - base)
-    return bp, base
+    convert_ihx(ihx, bp, start_addr=BANK5_CODE_LOC, max_length=cl)
+    return open(bp, "rb").read()
 
 
-def build_plus_levelcode(lid, equ_rel, mus_len, force=False):
+def build_front_plus(front_syms, force=False):
     obj = os.path.join(PROJ, "obj")
-    vdir = os.path.join(PROJ, "obj", "lvl%d" % lid)
-    pdir = os.path.join(PLUS_OBJ, "lvl%d" % lid)
-    os.makedirs(pdir, exist_ok=True)
-    b1_rel = os.path.join(obj, "bank1_table.rel")
-    c_src = os.path.join(PROJ, "src", "level_code.c")
-    c_rel = os.path.join(pdir, "level_code_plus.rel")
-    if force or build.is_stale(c_rel, [c_src]):
-        build.run([build.SDCC, "-DPLUS_BUILD", f"-DLEVEL_ID={lid}", "-I" + vdir] +
-                  build.INCLUDES + build.CFLAGS + ["-c", c_src, "-o", c_rel])
-        build.mark_fresh(c_rel, [c_src])
-    base = (0x5000 + mus_len + 7) & 0xFFF8
-    ihx = os.path.join(pdir, "levelcode_plus.ihx")
-    build.run([build.SDCC, "-mz80", "--no-std-crt0",
-               "--code-loc", "0x%04X" % base, "--data-loc", "0x%04X" % LC1_DATA_BASE,
-               b1_rel, c_rel, equ_rel, "-o", ihx])
-    mp = os.path.join(pdir, "levelcode_plus.map")
-    cs, cl = build.map_area(mp, "CODE")
-    ds, dl = build.map_area(mp, "DATA")
-    assert ds + dl <= 0x7780, "levelcode_plus DATA (%s+%s) overlaps 0x7780!" % (hex(ds), hex(dl))
-    code_bp = os.path.join(pdir, "LEVELCODE_PLUS.BIN")
-    data_bp = os.path.join(pdir, "LEVELDATA_PLUS.BIN")
-    convert_ihx(ihx, code_bp, start_addr=base, max_length=cl)
-    convert_ihx(ihx, data_bp, start_addr=LC1_DATA_BASE, max_length=dl)
-    return code_bp, data_bp, base
-
-
-def build_plus_enemybank(equ_rel, force=False):
-    et_rel = assemble_rel("engine/enemy_table_plus.s", "enemy_table_plus.rel", force=force)
-    vdir = os.path.join(PROJ, "obj", "lvl0")
-    src = os.path.join(PROJ, "src", "enemy.c")
-    rel = os.path.join(PLUS_OBJ, "enemy_plus.rel")
-    hdrs = [os.path.join(PROJ, "engine", "plus_asic.h"),
-            os.path.join(vdir, "level_pkg.h"),
-            os.path.join(vdir, "enemy_spawn.h"),
-            os.path.join(PROJ, "src", "enemy.h")]
-    if force or build.is_stale(rel, [src] + hdrs):
-        build.run([build.SDCC, "-DPLUS_BUILD", "-I" + vdir] +
-                  build.INCLUDES + build.CFLAGS_ENEMY + ["-c", src, "-o", rel])
-        build.mark_fresh(rel, [src] + hdrs)
-    ihx = os.path.join(PLUS_OBJ, "enemybank_plus.ihx")
-    build.run([build.SDCC, "-mz80", "--no-std-crt0",
-               "--code-loc", "0x5A00", "--data-loc", "0x5800",
-               et_rel, rel, equ_rel, "-o", ihx])
-    mp = os.path.join(PLUS_OBJ, "enemybank_plus.map")
-    cs, cl = build.map_area(mp, "CODE")
-    ds, dl = build.map_area(mp, "DATA")
-    assert ds is not None and ds + dl <= 0x5A00, (hex(ds), hex(ds + dl))
-    assert cs is not None and cs + cl <= 0x8000, (hex(cs), hex(cs + cl))
-    bp = os.path.join(PLUS_OBJ, "ENEMYCODE_PLUS.BIN")
-    convert_ihx(ihx, bp, start_addr=0x5A00, max_length=cl)
-    print("ENEMYCODE_PLUS: %d B codi (0x5A00..0x%04X), %d B dades (0x5800..0x%04X)" % (
-        cl, cs + cl, dl, ds + dl))
-    return bp
-
-
-def zx0_cached(raw_bytes, cache_path, deps, quick=True):
-    if build.is_stale(cache_path, deps):
-        z, _ = zx0_compress(bytes(raw_bytes), classic=True, quick=quick)
-        open(cache_path, "wb").write(bytes(z))
-        build.mark_fresh(cache_path, deps)
-    return open(cache_path, "rb").read()
-
-
-def build_level_paks_plus(equ_rel, force=False):
-    paks = {}
-    extra_path = os.path.join(PLUS_ASSETS, "EXTRA_P.BIN")
-    extra_raw = open(extra_path, "rb").read()
-    extra_zx = zx0_cached(extra_raw, os.path.join(PLUS_OBJ, "EXTRA_P.ZX0"), [extra_path])
-
-    hud_p_raw = open(os.path.join(PLUS_ASSETS, "HUD_P.BIN"), "rb").read()
-    assert len(hud_p_raw) == 984
-
-    en_code_bp = build_plus_enemybank(equ_rel, force=force)
-    en_code_raw = open(en_code_bp, "rb").read()
-    en_code_zx = zx0_cached(en_code_raw, os.path.join(PLUS_OBJ, "ENEMYCODE_P.ZX0"), [en_code_bp])
-
-    mach_map = {
-        0: ("ELEV_P.BIN", 0x6900),
-        1: ("PRESS_P.BIN", 0x6900),
-        4: ("SCAFFOLD_P.BIN", 0x6BC0),
-        5: ("LIFT6_P.BIN", 0x7000),
-    }
-
-    for lv in build.LEVELS:
-        lid = lv["id"]
-        tag = "L%d" % (lid + 1)
-        obj = os.path.join(PROJ, "obj")
-        vdir = os.path.join(obj, "lvl%d" % lid)
-        pdir = os.path.join(PLUS_OBJ, "lvl%d" % lid)
-        os.makedirs(pdir, exist_ok=True)
-
-        t_src = os.path.join(PLUS_ASSETS, "TILESETP%d.BIN" % lid)
-        t_raw = open(t_src, "rb").read()
-        t_zx = zx0_cached(t_raw, os.path.join(pdir, "tiles_p.zx0"), [t_src])
-
-        map_src = os.path.join(BBDATA, "MAPC%d.BIN" % lid)
-        rooms_src = os.path.join(BBDATA, "ROOMSC%d.BIN" % lid)
-        trig_src = os.path.join(BBDATA, "TRIGC%d.BIN" % lid)
-        map_raw = open(map_src, "rb").read()
-        rooms_raw = open(rooms_src, "rb").read()
-        trig_raw = open(trig_src, "rb").read()
-        rooms_off = 0x4000 + len(map_raw)
-        trig_off = rooms_off + len(rooms_raw)
-        c5_bp, c5_base = build_plus_bank5(lid, equ_rel, force=force)
-        c5_code = open(c5_bp, "rb").read()
-        assert c5_base + len(c5_code) <= 0x8000, (lid, hex(c5_base), len(c5_code))
-        if lid == 5:
-            si_raw = open(os.path.join(obj, "song_intro.bin"), "rb").read()
-            si_off = 0x7000 - c5_base
-            buf = bytearray(c5_code)
-            buf[si_off:si_off + len(si_raw)] = si_raw
-            c5_code = bytes(buf)
-
-        map_zx = zx0_cached(map_raw, os.path.join(pdir, "map_p.zx0"), [map_src])
-        rt_zx = zx0_cached(rooms_raw + trig_raw, os.path.join(pdir, "rt_p.zx0"), [rooms_src, trig_src])
-        c5_zx = zx0_cached(c5_code, os.path.join(pdir, "c5_p.zx0"), [c5_bp])
-
-        mus_path = os.path.join(obj, "MUSMAIN_%d.BIN" % lid)
-        mus_raw = bytearray(open(mus_path, "rb").read())
-        lay = build.read_c1_layout(lid)
-        go_p_raw = open(os.path.join(PLUS_ASSETS, "GAMEOVER_P%d.BIN" % lid), "rb").read()
-        assert len(go_p_raw) == 1360
-        mus_raw[lay["hud_off"] - 0x5000:lay["hud_off"] - 0x5000 + 984] = hud_p_raw
-        mus_raw[lay["gameover_off"] - 0x5000:lay["gameover_off"] - 0x5000 + 1360] = go_p_raw
-
-        c1_code_base = lay["code_base"]
-        m_data = bytearray(mus_raw)
-        parm_path = os.path.join(BBDATA, "LEVELPARM%d.BIN" % lid)
-        c1_deps = [mus_path, parm_path,
-                   os.path.join(PLUS_ASSETS, "LEVEL_BG_%d.PAL12" % lid),
-                   os.path.join(PLUS_ASSETS, "LEVEL_SPR_%d.PAL12" % lid)]
-        if lv["has_code"]:
-            lcode_bp, ldata_bp, got_base = build_plus_levelcode(lid, equ_rel, len(mus_raw), force=force)
-            assert got_base == c1_code_base
-            m_data += bytes(c1_code_base - 0x5000 - len(m_data))
-            m_data += open(lcode_bp, "rb").read()
-            c1_deps += [lcode_bp, ldata_bp]
-
-        rt_bin = open(os.path.join(BBDATA, "RESTORE%d.BIN" % lid), "rb").read()
-        anchor = lv.get("frames_base", 0x6900) if lv["has_elev"] else 0x7680
-        table_off = (0x5000 + len(m_data) + 7) & 0xFFF8
-        assert len(rt_bin) <= anchor - table_off, (lid, len(rt_bin), anchor - table_off)
-        m_data += bytes(table_off - (0x5000 + len(m_data))) + rt_bin
-
-        if lv["has_elev"] and lid in mach_map:
-            mfile, fb = mach_map[lid]
-            m_data += bytes(fb - 0x5000 - len(m_data))
-            m_data += open(os.path.join(PLUS_ASSETS, mfile), "rb").read()
-
-        m_data += bytes(0x7680 - 0x5000 - len(m_data))
-        parm = bytearray(open(parm_path, "rb").read())
-        assert len(parm) == build.LVLPARM_SIZE, len(parm)
-        for fld, val in ((build.LVLPARM_ROOMS, rooms_off),
-                         (build.LVLPARM_TRIG, trig_off),
-                         (build.LVLPARM_CODE_EXC, c1_code_base if lv["has_code"] else 0),
-                         (build.LVLPARM_HUD, lay["hud_off"]),
-                         (build.LVLPARM_GAMEOVER, lay["gameover_off"]),
-                         (build.LVLPARM_DOORS, lay["doors_off"]),
-                         (build.LVLPARM_RESTORE, lay["restore_off"])):
-            parm[fld] = val & 0xFF
-            parm[fld + 1] = (val >> 8) & 0xFF
-        m_data += parm
-        m_data += bytes(LC1_DATA_BASE - 0x5000 - len(m_data))
-        if lv["has_code"]:
-            m_data += open(ldata_bp, "rb").read()
-        if 0x77BE - 0x5000 > len(m_data):
-            m_data += bytes(0x77BE - 0x5000 - len(m_data))
-        m_data[0x76E0 - 0x5000:0x76E2 - 0x5000] = struct.pack("<H", table_off)
-        bg_pal = open(os.path.join(PLUS_ASSETS, "LEVEL_BG_%d.PAL12" % lid), "rb").read()
-        spr_pal = open(os.path.join(PLUS_ASSETS, "LEVEL_SPR_%d.PAL12" % lid), "rb").read()
-        assert len(bg_pal) == 32 and len(spr_pal) == 30
-        m_data[0x7780 - 0x5000:0x77A0 - 0x5000] = bg_pal
-        m_data[0x77A0 - 0x5000:0x77BE - 0x5000] = spr_pal
-        assert len(m_data) <= (0x7800 - 0x5000), len(m_data)
-        m_zx = zx0_cached(m_data, os.path.join(pdir, "c1_p.zx0"), c1_deps)
-
-        w_secs_base = [
-            (0xC4, True, 0x4000, t_zx, len(t_raw)),
-            (0xC5, True, 0x4000, map_zx, len(map_raw)),
-            (0xC5, True, rooms_off, rt_zx, len(rooms_raw) + len(trig_raw)),
-            (0xC5, True, c5_base, c5_zx, len(c5_code)),
-            (0xC7, True, 0x7A20, extra_zx, len(extra_raw)),
-        ]
-        est_with_c1 = 16 + (len(w_secs_base) + 1) * 8 + sum(len(s[3]) for s in w_secs_base) + len(m_zx)
-        ext_c1 = bool(lv.get("external_c1", False) or est_with_c1 > 13800)
-        flags = ((1 if lv["has_code"] else 0) | (2 if lv["has_elev"] else 0) |
-                 (4 if lv["has_rooms"] else 0) | 8 | (16 if ext_c1 else 0))
-        w_secs = list(w_secs_base)
-        if not ext_c1:
-            w_secs.append((0xC1, True, 0x5000, m_zx, len(m_data)))
-        wpak = os.path.join(PLUS_OBJ, tag + "WORLD.PAK")
-        build.write_package(wpak, lid, flags, w_secs)
-        assert os.path.getsize(wpak) <= 14048, (wpak, os.path.getsize(wpak))
-        paks[tag + "WORLD"] = open(wpak, "rb").read()
-        if ext_c1:
-            c1pak = os.path.join(PLUS_OBJ, tag + "C1.PAK")
-            build.write_package(c1pak, lid, flags, [(0xC1, True, 0x5000, m_zx, len(m_data))])
-            assert os.path.getsize(c1pak) <= 14048
-            paks[tag + "C1"] = open(c1pak, "rb").read()
-
-        en_src = os.path.join(PLUS_ASSETS, "ENEMIP%d.BIN" % (lid + 1))
-        sp_src = os.path.join(vdir, "enemy_spawn.h")
-        en_frames = open(en_src, "rb").read()
-        assert len(en_frames) == 4096
-        sp_bin = build.parse_spawn_header(sp_src)
-        en_img = bytearray(0x1100)
-        en_img[0:4096] = en_frames
-        en_img[0x1000:0x1000 + len(sp_bin)] = sp_bin
-        ez1 = zx0_cached(bytes(en_img), os.path.join(pdir, "en_dat_p.zx0"), [en_src, sp_src])
-        e_secs = [(0xC6, True, 0x4000, ez1, len(en_img))]
-        if lid == 0:
-            e_secs.append((0xC6, True, 0x5A00, en_code_zx, len(en_code_raw)))
-        epak = os.path.join(PLUS_OBJ, tag + "ENEMI.PAK")
-        build.write_package(epak, lid, 0, e_secs)
-        assert os.path.getsize(epak) <= 14048
-        paks[tag + "ENEMI"] = open(epak, "rb").read()
-    return paks
-
-
-def build_musbank_plus(hb_bin_path, flash_entries):
-    obj = os.path.join(PROJ, "obj")
-    orig = open(os.path.join(obj, "MUSBANK.BIN"), "rb").read()
-    buf = bytearray(orig)
-    hb_raw = open(hb_bin_path, "rb").read()
-    assert 0x0C01 + len(hb_raw) <= 0x0FCA, len(hb_raw)
-    buf[0x0C01:0x0C01 + len(hb_raw)] = hb_raw
-
-    # Replace LVLCHS (0x1D00..0x205E) with CPR flash descriptors matching assets_plus.s
-    lvl_payload = bytearray(b"LV\x01\x06")
-    lvl_pool = bytearray(6 * (56 + 40 + 32))
-    for lvl in range(6):
-        for typ, suffix, off_base in ((0, "WORLD", 0), (1, "ENEMI", 56), (2, "C1", 96)):
-            name = "L%d%s" % (lvl + 1, suffix)
-            if name in flash_entries:
-                slot, foff, plen, crc = flash_entries[name]
-                lvl_payload += struct.pack("<HBH", plen + 128, 2, crc)
-                poff = lvl * 128 + off_base
-                lvl_pool[poff:poff + 4] = struct.pack("<BHB", slot, foff, 0)
-            else:
-                lvl_payload += struct.pack("<HBH", 0, 0, 0)
-    lvl_payload += lvl_pool
-    assert len(lvl_payload) == LVLCHS_LEN
-    buf[LVLCHS_MB_OFF:LVLCHS_MB_OFF + LVLCHS_LEN] = lvl_payload
-    out = bytes(buf)
-    open(os.path.join(PLUS_OBJ, "MUSBANK_PLUS.BIN"), "wb").write(out)
-    return out
-
-
-def build_front_plus(front_syms, front_sizes, force=False):
-    obj = os.path.join(PROJ, "obj")
-    need = ("_fdc_load_file", "_fdc_motor_off", "_mus_play", "_mus_init", "_mus_stop",
-            "_g_ticks", "_g_mus_hold", "_g_player_choice", "_g_map_level",
-            "_plus_set_bg_pal", "_plus_set_pen12", "_plus_spr_hide_all",
-            "_plus_set_split", "_plus_set_pri", "_plus_set_scroll",
-            "_g_plus_hud_split", "_g_plus_pri_phase")
+    need = (
+        "_mus_play", "_mus_init", "_mus_stop",
+        "_g_ticks", "_g_mus_hold", "_g_player_choice", "_g_map_level",
+        "_plus_set_bg_pal", "_plus_set_pen12", "_plus_spr_hide_all",
+        "_plus_set_split", "_plus_set_pri", "_plus_set_scroll",
+        "_g_plus_hud_split", "_g_plus_pri_phase", "_plus_rom_zx0",
+        "_g_rom_mus_slot", "_g_rom_song_addr",
+    )
     lines = ["    .module plus_front_ext"]
     for k in need:
         if k not in front_syms:
@@ -654,84 +525,84 @@ def build_front_plus(front_syms, front_sizes, force=False):
             sys.exit(1)
         lines.append("    .globl %s\n%s = 0x%04X" % (k, k, front_syms[k]))
 
-    splash_zx = 0x8400
-    sel_zx = 0x4A00
-    map_zx = splash_zx + front_sizes["FSPLASH"]
-    bg0 = sel_zx + front_sizes["FSELECT"]
-    bg1 = bg0 + 240
-    assert bg1 + 240 <= 0x8000, "SELECT_P+bg > 0x8000 (0x%04X)" % (bg1 + 240)
-    assert map_zx + front_sizes["FMAP"] <= 0xBC00, "FMAP_P > 0xBC00 (0x%04X)" % (map_zx + front_sizes["FMAP"])
-    dance_base = sel_zx + (front_sizes["FSELECT"] - DANCE_LEN)
-    stick_base = map_zx + (front_sizes["FMAP"] - STICK_LEN)
-    for k, v in (("_fsplash_zx", splash_zx), ("_fsel_zx", sel_zx), ("_fmap_zx", map_zx),
-                 ("_f_bg0", bg0), ("_f_bg1", bg1),
-                 ("_fselect_dance_base", dance_base), ("_fmap_stick_base", stick_base)):
+    for k, v in (
+        ("_fsplash_zx", 0x8000), ("_fsel_zx", 0x8000), ("_fmap_zx", 0x8000),
+        ("_f_bg0", 0x4000), ("_f_bg1", 0x4200),
+        ("_fselect_dance_base", FRONT_DANCE_LOC), ("_fmap_stick_base", FRONT_STICK_LOC),
+    ):
         lines.append("    .globl %s\n%s = 0x%04X" % (k, k, v))
     ext_s = os.path.join(PLUS_OBJ, "plus_front_ext.s")
-    write_if_changed(ext_s, "\n".join(lines) + "\n")
+    chg = write_if_changed(ext_s, "\n".join(lines) + "\n")
     ext_rel = os.path.join(PLUS_OBJ, "plus_front_ext.rel")
-    build.run([build.SDASZ80, "-plosgff", ext_rel, ext_s])
+    if chg or not os.path.exists(ext_rel):
+        build.run([build.SDASZ80, "-plosgff", ext_rel, ext_s])
 
     f_src = os.path.join(PROJ, "engine", "front.c")
     f_rel = os.path.join(PLUS_OBJ, "front_plus.rel")
-    hdrs = [os.path.join(PROJ, "engine", "plus_asic.h"),
-            os.path.join(PLUS_OBJ, "plus_front_tables.h")]
+    hdrs = [
+        os.path.join(PROJ, "engine", "plus_asic.h"),
+        os.path.join(PROJ, "engine", "front.h"),
+        os.path.join(PLUS_OBJ, "plus_rom_addrs.h"),
+    ]
     if force or build.is_stale(f_rel, [f_src] + hdrs):
         build.run([build.SDCC, "-DPLUS_BUILD", "-I" + PLUS_OBJ] +
                   build.INCLUDES + build.CFLAGS + ["-c", f_src, "-o", f_rel])
         build.mark_fresh(f_rel, [f_src] + hdrs)
 
     ftab = os.path.join(obj, "front_table.rel")
-    zx0r = os.path.join(obj, "zx0_decompress.rel")
     ihx = os.path.join(PLUS_OBJ, "front_plus.ihx")
-    build.run([build.SDCC, "-mz80", "--no-std-crt0",
-               "--code-loc", "0x4000", "--data-loc", "0x4980",
-               ftab, f_rel, zx0r, ext_rel, "-o", ihx])
+    build.run([
+        build.SDCC, "-mz80", "--no-std-crt0",
+        "--code-loc", "0x%04X" % FRONT_CODE_LOC, "--data-loc", "0x%04X" % FRONT_DATA_LOC,
+        ftab, f_rel, ext_rel, "-o", ihx,
+    ])
     mp = os.path.join(PLUS_OBJ, "front_plus.map")
     cs, cl = build.map_area(mp, "CODE")
     ds, dl = build.map_area(mp, "DATA")
-    assert cs is not None and cs + cl <= 0x4980, (hex(cs), hex(cs + cl))
-    assert ds is not None and ds + dl <= sel_zx, (hex(ds), hex(ds + dl), hex(sel_zx))
+    assert cs is not None and cs + cl <= FRONT_DANCE_LOC, (hex(cs + cl), hex(FRONT_DANCE_LOC))
+    assert ds is not None and ds + dl <= MUS_PLAYER_RAM_BUF, (hex(ds + dl), hex(MUS_PLAYER_RAM_BUF))
     bp = os.path.join(PLUS_OBJ, "FRONT_PLUS.BIN")
-    mlen = build.image_length(mp, 0x4000)
-    assert mlen <= 0x1000, "FRONT_PLUS (%d B) > 4096 B!" % mlen
-    convert_ihx(ihx, bp, start_addr=0x4000, max_length=mlen)
-    print("FRONT_PLUS: %d B (max 4096 B)" % os.path.getsize(bp))
+    convert_ihx(ihx, bp, start_addr=FRONT_CODE_LOC, max_length=cl)
+    print("FRONT_PLUS: %d B codi (0x%04X..0x%04X), %d B dades (0x%04X..0x%04X)" % (
+        cl, cs, cs + cl, dl, ds, ds + dl,
+    ))
     return open(bp, "rb").read()
 
 
-def write_plus_boot_equ(tramp_len, game_start, hold_addr, entries):
-    lines = ["    .module plus_boot_equ"]
-    pairs = [
-        ("PLUS_TRAMP_LEN", tramp_len),
-        ("GAME_START", game_start),
-        ("MUS_HOLD_ADDR", hold_addr),
-        ("PLUS_GAME_SLOT", entries["GAME"][0]),
-        ("PLUS_GAME_SRC", 0xC000 + entries["GAME"][1]),
-        ("PLUS_GAME_LEN", entries["GAME"][2]),
-        ("PLUS_LOADER_SLOT", entries["FDC"][0]),
-        ("PLUS_LOADER_SRC", 0xC000 + entries["FDC"][1]),
-        ("PLUS_LOADER_LEN", entries["FDC"][2]),
-        ("PLUS_FRONT_SLOT", entries["FRONT"][0]),
-        ("PLUS_FRONT_SRC", 0xC000 + entries["FRONT"][1]),
-        ("PLUS_FRONT_LEN", entries["FRONT"][2]),
-    ]
-    for n, v in pairs:
-        lines.append("    .globl %s\n%s = 0x%04X" % (n, n, v))
-    p = os.path.join(PLUS_OBJ, "plus_boot_equ.s")
-    open(p, "w").write("\n".join(lines) + "\n")
-    return p
+def place_in_slot(slot_buf, rom_addr, payload, label):
+    off = rom_addr - 0xC000
+    assert off >= 0 and off + len(payload) <= SLOT_SIZE, (label, hex(rom_addr), len(payload))
+    assert all(b == 0xFF for b in slot_buf[off:off + len(payload)]), (
+        f"Overlap placing {label} @ 0x{rom_addr:04X} ({len(payload)} B)"
+    )
+    slot_buf[off:off + len(payload)] = payload
 
 
-def build_cpr_slot0(game_start, hold_addr, entries):
+def build_cpr_slot0(game_raw, game_start, hold_addr):
     tramp_s = os.path.join(PROJ, "engine", "plus_tramp.s")
     boot_s = os.path.join(PROJ, "engine", "plus_boot.s")
     tramp_rel = os.path.join(PLUS_OBJ, "plus_tramp.rel")
     boot_rel = os.path.join(PLUS_OBJ, "plus_boot.rel")
     equ_rel = os.path.join(PLUS_OBJ, "plus_boot_equ.rel")
 
-    equ_s = write_plus_boot_equ(0, game_start, hold_addr, entries)
-    build.run([build.SDASZ80, "-plosgff", equ_rel, equ_s])
+    def write_equ(tramp_len):
+        txt = (
+            "    .module plus_boot_equ\n"
+            "    .globl PLUS_TRAMP_LEN\nPLUS_TRAMP_LEN = 0x%04X\n"
+            "    .globl GAME_START\nGAME_START = 0x%04X\n"
+            "    .globl MUS_HOLD_ADDR\nMUS_HOLD_ADDR = 0x%04X\n"
+            "    .globl PLUS_GAME_SLOT\nPLUS_GAME_SLOT = 0x%04X\n"
+            "    .globl PLUS_GAME_SRC\nPLUS_GAME_SRC = 0x%04X\n"
+            "    .globl PLUS_GAME_LEN\nPLUS_GAME_LEN = 0x%04X\n" % (
+                tramp_len, game_start, hold_addr, ROM_SLOT_BOOT,
+                0xC000 + ADDR_GAME_IN_SLOT0, len(game_raw),
+            )
+        )
+        ep = os.path.join(PLUS_OBJ, "plus_boot_equ.s")
+        open(ep, "w").write(txt)
+        build.run([build.SDASZ80, "-plosgff", equ_rel, ep])
+
+    write_equ(0)
     build.run([build.SDASZ80, "-plosgff", tramp_rel, tramp_s])
     t_ihx = os.path.join(PLUS_OBJ, "plus_tramp.ihx")
     build.run([build.SDCC, "-mz80", "--no-std-crt0", "--code-loc", "0xB000",
@@ -741,9 +612,9 @@ def build_cpr_slot0(game_start, hold_addr, entries):
     cs, cl = build.map_area(t_map, "CODE")
     convert_ihx(t_ihx, t_bin, start_addr=0xB000, max_length=(cs + cl) - 0xB000)
     tramp_raw = open(t_bin, "rb").read()
+    assert 0x0100 + len(tramp_raw) <= ADDR_GAME_IN_SLOT0, len(tramp_raw)
 
-    equ_s = write_plus_boot_equ(len(tramp_raw), game_start, hold_addr, entries)
-    build.run([build.SDASZ80, "-plosgff", equ_rel, equ_s])
+    write_equ(len(tramp_raw))
     build.run([build.SDASZ80, "-plosgff", boot_rel, boot_s])
     b_ihx = os.path.join(PLUS_OBJ, "plus_boot.ihx")
     build.run([build.SDCC, "-mz80", "--no-std-crt0", "--code-loc", "0x0000",
@@ -758,16 +629,18 @@ def build_cpr_slot0(game_start, hold_addr, entries):
     slot0 = bytearray(b"\xFF" * SLOT_SIZE)
     slot0[0:len(boot_raw)] = boot_raw
     slot0[0x0100:0x0100 + len(tramp_raw)] = tramp_raw
+    slot0[ADDR_GAME_IN_SLOT0:ADDR_GAME_IN_SLOT0 + len(game_raw)] = game_raw
     return bytes(slot0)
 
 
-def write_cpr(rom_bytes, out_path):
-    assert len(rom_bytes) == ROM_SIZE
+def write_cpr(slots, out_path):
+    assert len(slots) == ROM_SLOTS
     chunks = bytearray(b"AMS!")
     for idx in range(ROM_SLOTS):
+        s = slots[idx]
+        assert len(s) == SLOT_SIZE
         cid = ("cb%02d" % idx).encode("ascii")
-        chunks += cid + struct.pack("<I", SLOT_SIZE)
-        chunks += rom_bytes[idx * SLOT_SIZE:(idx + 1) * SLOT_SIZE]
+        chunks += cid + struct.pack("<I", SLOT_SIZE) + s
     with open(out_path, "wb") as f:
         f.write(b"RIFF" + struct.pack("<I", len(chunks)) + chunks)
 
@@ -776,79 +649,191 @@ def build_all(force=False):
     os.makedirs(PLUS_OBJ, exist_ok=True)
     ensure_plus_assets()
     gen_hud_pal_header()
-
-    loader_raw = build_plus_loader(force=force)
-    fp_blobs = pack_front_and_players(force=force)
-
-    # Seed placeholders before convergence loop
-    fdc_crc = build.crc16_ccitt(loader_raw)
-    write_if_changed(os.path.join(PLUS_OBJ, "plus_disk_tables.h"), gen_plus_disk_tables({}, fdc_crc))
-    write_if_changed(os.path.join(PLUS_OBJ, "plus_front_tables.h"), gen_plus_front_tables({}))
+    gen_plus_rom_addrs_header()
     write_if_changed(os.path.join(PLUS_OBJ, "plus_crt_addrs.h"), gen_plus_crt_addrs(""))
+
     ext_s = os.path.join(PLUS_OBJ, "plus_hud_ext.s")
     if not os.path.exists(ext_s):
         open(ext_s, "w").write(
             "    .module plus_hud_ext\n" +
-            "".join("    .globl %s\n%s = 0x4C01\n" % (x, x)
+            "".join("    .globl %s\n%s = 0x%04X\n" % (x, x, HUD_CODE_LOC)
                     for x in ("_hud_init_o", "_hud_render_o", "_gameover_o",
                               "_acid_hurt_o", "_game_pause_o")))
     build.run([build.SDASZ80, "-plosgff", os.path.join(PLUS_OBJ, "plus_hud_ext.rel"), ext_s])
 
+    akg_rom_bin, songs, mus_ext_rel = build_music_rom(force=force)
+
+    # Pantalla FRONT ZX0 (sense cua: DANCE20 i MAPSTICK viuen a Slot 1)
+    splash_zx = zx0_cached(open(os.path.join(PLUS_ASSETS, "SPLASH_P.BIN"), "rb").read(),
+                           os.path.join(PLUS_OBJ, "FSPLASH_P.ZX0"),
+                           [os.path.join(PLUS_ASSETS, "SPLASH_P.BIN")])
+    select_zx = zx0_cached(open(os.path.join(PLUS_ASSETS, "SELECT_P.BIN"), "rb").read(),
+                           os.path.join(PLUS_OBJ, "FSELECT_SCR_P.ZX0"),
+                           [os.path.join(PLUS_ASSETS, "SELECT_P.BIN")])
+    map_scr_zx = zx0_cached(open(os.path.join(PLUS_ASSETS, "MAP_P.BIN"), "rb").read(),
+                            os.path.join(PLUS_OBJ, "FMAP_SCR_P.ZX0"),
+                            [os.path.join(PLUS_ASSETS, "MAP_P.BIN")])
+    assert FSPLASH_ADDR + len(splash_zx) <= FSELECT_ADDR
+    assert FSELECT_ADDR + len(select_zx) <= 0x10000
+
     prev_syms = None
-    final_entries = None
-    final_packer = None
+    game_raw = None
     final_syms = None
-    f_sizes = {k: len(fp_blobs[k]) for k in ("FSPLASH", "FSELECT", "FMAP")}
+    equ_rel = None
+    hud_bin = None
 
     for it in range(5):
         cf = (force and it == 0)
-        game_bp, syms, mp = compile_and_link_game(force=cf)
-        crt_changed = write_if_changed(os.path.join(PLUS_OBJ, "plus_crt_addrs.h"), gen_plus_crt_addrs(mp))
-        new_loader = build_plus_loader(mp, force=cf)
-        loader_chg = (new_loader != loader_raw)
-        if loader_chg:
-            loader_raw = new_loader
-            fdc_crc = build.crc16_ccitt(loader_raw)
+        game_raw, syms, mp = compile_and_link_game(mus_ext_rel, force=cf)
+        crt_chg = write_if_changed(os.path.join(PLUS_OBJ, "plus_crt_addrs.h"), gen_plus_crt_addrs(mp))
         _, equ_rel = build_plus_bank_equ(mp)
-        hb_bin, _ = build_hud_bank_plus(equ_rel, force=cf)
-        paks = build_level_paks_plus(equ_rel, force=cf)
-
-        packer = bddn.FlashPacker()
-        for tag in ("JAKE", "ELWOOD", "FSPLASH", "FSELECT", "FMAP"):
-            packer.add(tag, fp_blobs[tag])
-        for name in sorted(paks):
-            packer.add(name, paks[name])
-        mb_raw = build_musbank_plus(hb_bin, packer.entries)
-        packer.add("MUSBANK", mb_raw)
-        packer.add("FDC", loader_raw)
-        front_raw = build_front_plus(syms, f_sizes, force=cf)
-        packer.add("FRONT", front_raw)
-
-        dt_chg = write_if_changed(os.path.join(PLUS_OBJ, "plus_disk_tables.h"),
-                                  gen_plus_disk_tables(packer.entries, fdc_crc))
-        ft_chg = write_if_changed(os.path.join(PLUS_OBJ, "plus_front_tables.h"),
-                                  gen_plus_front_tables(packer.entries))
-
+        hud_bin, hud_chg = build_hud_bank_plus(equ_rel, force=cf)
         key_syms = {k: syms[k] for k in sorted(syms) if k.startswith(("_", "GAME"))}
-        if not crt_changed and not loader_chg and not dt_chg and not ft_chg and prev_syms == key_syms:
-            packer.add("GAME", open(game_bp, "rb").read())
-            final_entries = packer.entries
-            final_packer = packer
+        if not crt_chg and not hud_chg and prev_syms == key_syms:
             final_syms = syms
-            print("[PLUS] Convergit en %d iteracions!" % (it + 1))
+            print("[PLUS 64K] Convergit en %d iteracions!" % (it + 1))
             break
         prev_syms = key_syms
     else:
         print("[FATAL] No ha convergit build_plus en 5 iteracions!")
         sys.exit(1)
 
-    slot0 = build_cpr_slot0(final_syms["_start"], final_syms["_g_mus_hold"], final_entries)
-    final_packer.buf[0:SLOT_SIZE] = slot0
+    front_bin = build_front_plus(final_syms, force=force)
+    enemy_code = build_plus_enemycode(equ_rel, force=force)
+
+    slots = [bytearray(b"\xFF" * SLOT_SIZE) for _ in range(ROM_SLOTS)]
+
+    # Slot 0: boot + tramp + GAME_PLUS
+    slots[ROM_SLOT_BOOT] = bytearray(build_cpr_slot0(game_raw, final_syms["_start"], final_syms["_g_mus_hold"]))
+
+    # Slot 1: FRONT + DANCE20 + MAPSTICK
+    place_in_slot(slots[ROM_SLOT_FRONT], FRONT_CODE_LOC, front_bin, "FRONT_PLUS")
+    place_in_slot(slots[ROM_SLOT_FRONT], FRONT_DANCE_LOC,
+                  open(os.path.join(PLUS_ASSETS, "DANCE20_P.BIN"), "rb").read(), "DANCE20_P")
+    place_in_slot(slots[ROM_SLOT_FRONT], FRONT_STICK_LOC,
+                  open(os.path.join(PLUS_ASSETS, "MAPSTICK_P.BIN"), "rb").read(), "MAPSTICK_P")
+
+    # Slot 2 & 3: pantalles FRONT ZX0
+    place_in_slot(slots[ROM_SLOT_FSPLASH], FSPLASH_ADDR, splash_zx, "FSPLASH_P")
+    place_in_slot(slots[ROM_SLOT_FSPLASH], FSELECT_ADDR, select_zx, "FSELECT_SCR_P")
+    place_in_slot(slots[ROM_SLOT_FMAP], FMAP_ADDR, map_scr_zx, "FMAP_SCR_P")
+
+    # Slot 4: JAKE_P + ELWOOD_P + EXTRA_P
+    place_in_slot(slots[ROM_SLOT_PLAYERS], JAKE_ROM_ADDR,
+                  open(os.path.join(PLUS_ASSETS, "JAKE_P.BIN"), "rb").read(), "JAKE_P")
+    place_in_slot(slots[ROM_SLOT_PLAYERS], ELWOOD_ROM_ADDR,
+                  open(os.path.join(PLUS_ASSETS, "ELWOOD_P.BIN"), "rb").read(), "ELWOOD_P")
+    place_in_slot(slots[ROM_SLOT_PLAYERS], EXTRA_ROM_ADDR,
+                  open(os.path.join(PLUS_ASSETS, "EXTRA_P.BIN"), "rb").read(), "EXTRA_P")
+
+    # Slot 5 & 6: AKG ROM player + HUD + songs
+    place_in_slot(slots[ROM_SLOT_MUS0], MUS_PLAYER_LOC, akg_rom_bin, "AKG_ROM_M0")
+    place_in_slot(slots[ROM_SLOT_MUS0], HUD_CODE_LOC, hud_bin, "HUD_BANK_P")
+    place_in_slot(slots[ROM_SLOT_MUS0], HUD_STRIPS_ADDR,
+                  open(os.path.join(PLUS_ASSETS, "HUD_P.BIN"), "rb").read(), "HUD_P")
+    place_in_slot(slots[ROM_SLOT_MUS0], SONG_INTRO_ADDR, songs["intro"], "SONG_INTRO")
+    place_in_slot(slots[ROM_SLOT_MUS0], SONG_MAIN_ADDR, songs["main"], "SONG_MAIN")
+    place_in_slot(slots[ROM_SLOT_MUS0], SONG_THEME1_ADDR, songs["theme1"], "SONG_THEME1")
+
+    place_in_slot(slots[ROM_SLOT_MUS1], MUS_PLAYER_LOC, akg_rom_bin, "AKG_ROM_M1")
+    place_in_slot(slots[ROM_SLOT_MUS1], SONG_THEME2_ADDR, songs["theme2"], "SONG_THEME2")
+
+    # Slots 7..24: L1..L6 TILES / ENEMI+LEVELCODE / BANK5+MAP+PARMS
+    mach_map = {
+        0: "ELEV_P.BIN",
+        1: "PRESS_P.BIN",
+        4: "SCAFFOLD_P.BIN",
+        5: "LIFT6_P.BIN",
+    }
+    for lv in build.LEVELS:
+        lid = lv["id"]
+        obj = os.path.join(PROJ, "obj")
+        vdir = os.path.join(obj, "lvl%d" % lid)
+        pdir = os.path.join(PLUS_OBJ, "lvl%d" % lid)
+        os.makedirs(pdir, exist_ok=True)
+
+        # Slot 7+lid: TILESETP
+        ts_raw = open(os.path.join(PLUS_ASSETS, "TILESETP%d.BIN" % lid), "rb").read()
+        place_in_slot(slots[ROM_SLOT_TILES_BASE + lid], 0xC000, ts_raw, f"TILESETP{lid}")
+
+        # Slot 13+lid: ENEMYCODE + ENEMIP + s_spawn + LEVELCODE + machinery + GAMEOVER_P
+        eslot = slots[ROM_SLOT_ENEMI_BASE + lid]
+        place_in_slot(eslot, ENEMY_CODE_LOC, enemy_code, f"L{lid+1}_ENEMYCODE")
+        place_in_slot(eslot, ENEMY_FRAMES_ADDR,
+                      open(os.path.join(PLUS_ASSETS, f"ENEMIP{lid+1}.BIN"), "rb").read(),
+                      f"ENEMIP{lid+1}")
+        sp_bin = build.parse_spawn_header(os.path.join(vdir, "enemy_spawn.h"))
+        place_in_slot(eslot, ENEMY_SPAWN_ADDR, sp_bin, f"L{lid+1}_SPAWN")
+        if lv["has_code"]:
+            lcode = build_plus_levelcode(lid, equ_rel, force=force)
+            place_in_slot(eslot, LEVELCODE_LOC, lcode, f"L{lid+1}_LEVELCODE")
+        if lv["has_elev"] and lid in mach_map:
+            m_raw = open(os.path.join(PLUS_ASSETS, mach_map[lid]), "rb").read()
+            place_in_slot(eslot, MACHINERY_ADDR, m_raw, f"L{lid+1}_{mach_map[lid]}")
+        go_raw = open(os.path.join(PLUS_ASSETS, f"GAMEOVER_P{lid}.BIN"), "rb").read()
+        assert len(go_raw) == 1360
+        place_in_slot(eslot, GAMEOVER_ROM_ADDR, go_raw, f"GAMEOVER_P{lid}")
+
+        # Slot 19+lid: BANK5 + LEVELPARM + PAL12 + DOORS + RESTORE + ROOMRESTORE + map.zx0 + rt.zx0
+        bslot = slots[ROM_SLOT_BANK5_BASE + lid]
+        b5_raw = build_plus_bank5(lid, equ_rel, force=force)
+        place_in_slot(bslot, BANK5_CODE_LOC, b5_raw, f"L{lid+1}_BANK5")
+
+        map_src = os.path.join(BBDATA, f"MAPC{lid}.BIN")
+        rooms_src = os.path.join(BBDATA, f"ROOMSC{lid}.BIN")
+        trig_src = os.path.join(BBDATA, f"TRIGC{lid}.BIN")
+        map_raw = open(map_src, "rb").read()
+        rooms_raw = open(rooms_src, "rb").read()
+        trig_raw = open(trig_src, "rb").read()
+        rooms_off = 0x4000 + len(map_raw)
+        trig_off = rooms_off + len(rooms_raw)
+        assert trig_off + len(trig_raw) <= BANK5_DATA_LOC, (lid, hex(trig_off + len(trig_raw)))
+
+        doors_raw = open(os.path.join(BBDATA, f"DOORS{lid}.BIN"), "rb").read()
+        rest_raw = open(os.path.join(BBDATA, f"RESTORE{lid}.BIN"), "rb").read()
+        rrest_raw = open(os.path.join(BBDATA, f"ROOMRESTORE{lid}.BIN"), "rb").read()
+
+        parm = bytearray(open(os.path.join(BBDATA, f"LEVELPARM{lid}.BIN"), "rb").read())
+        assert len(parm) == build.LVLPARM_SIZE, len(parm)
+        for fld, val in (
+            (build.LVLPARM_ROOMS, rooms_off),
+            (build.LVLPARM_TRIG, trig_off),
+            (build.LVLPARM_CODE_EXC, LEVELCODE_LOC if lv["has_code"] else 0),
+            (build.LVLPARM_HUD, HUD_STRIPS_ADDR),
+            (build.LVLPARM_GAMEOVER, GAMEOVER_ROM_ADDR),
+            (build.LVLPARM_DOORS, LV_DOORS_ADDR),
+            (build.LVLPARM_RESTORE, LV_ROOMREST_ADDR),
+        ):
+            parm[fld] = val & 0xFF
+            parm[fld + 1] = (val >> 8) & 0xFF
+
+        place_in_slot(bslot, LV_PARM_ADDR, bytes(parm), f"L{lid+1}_PARM")
+        place_in_slot(bslot, LV_BGPAL_ADDR,
+                      open(os.path.join(PLUS_ASSETS, f"LEVEL_BG_{lid}.PAL12"), "rb").read(),
+                      f"L{lid+1}_BGPAL")
+        place_in_slot(bslot, LV_SPRPAL_ADDR,
+                      open(os.path.join(PLUS_ASSETS, f"LEVEL_SPR_{lid}.PAL12"), "rb").read(),
+                      f"L{lid+1}_SPRPAL")
+        if doors_raw:
+            place_in_slot(bslot, LV_DOORS_ADDR, doors_raw, f"L{lid+1}_DOORS")
+        place_in_slot(bslot, LV_RESTORE_ADDR, rest_raw, f"L{lid+1}_RESTORE")
+        place_in_slot(bslot, LV_ROOMREST_ADDR, rrest_raw, f"L{lid+1}_ROOMRESTORE")
+
+        map_zx = zx0_cached(map_raw, os.path.join(pdir, "map_p.zx0"), [map_src])
+        rt_zx = zx0_cached(rooms_raw + trig_raw, os.path.join(pdir, "rt_p.zx0"), [rooms_src, trig_src])
+        rt_addr = LV_MAPZX_ADDR + len(map_zx)
+        place_in_slot(bslot, LV_RTZX_PTR_ADDR, struct.pack("<H", rt_addr), f"L{lid+1}_RTPTR")
+        place_in_slot(bslot, LV_MAPZX_ADDR, map_zx, f"L{lid+1}_MAPZX")
+        place_in_slot(bslot, rt_addr, rt_zx, f"L{lid+1}_RTZX")
+
     out_cpr = os.path.join(PROJ, "bluesb_plus.cpr")
-    write_cpr(bytes(final_packer.buf), out_cpr)
-    used_kb = final_packer.cursor / 1024.0
-    print("\nOK: bluesb_plus.cpr (%d KiB cartutx, %.1f KiB usats / 512 KiB, darrera pos=0x%05X)" % (
-        ROM_SIZE // 1024, used_kb, final_packer.cursor))
+    write_cpr(slots, out_cpr)
+
+    used_bytes = sum(sum(1 for b in s if b != 0xFF) for s in slots)
+    used_slots = sum(1 for s in slots if any(b != 0xFF for b in s))
+    print("\nOK: bluesb_plus.cpr (%d KiB cartutx 64K ROM-first, %d/32 slots usats, %.1f KiB dades reals)" % (
+        ROM_SIZE // 1024, used_slots, used_bytes / 1024.0,
+    ))
     return out_cpr
 
 

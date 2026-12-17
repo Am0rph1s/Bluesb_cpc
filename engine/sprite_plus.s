@@ -34,7 +34,7 @@ _g_grate_right::    .db 0
 
 _g_spr_y::          .db 0
 _g_spr_x::          .db 0
-_g_vram_base_hi::   .db 0xC0
+_g_vram_base_hi::   .db 0x80
 _g_vram_start::     .dw 0
 
         .area _CODE

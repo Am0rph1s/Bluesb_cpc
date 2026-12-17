@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """
-smoke_plus.py - Verificacio automatica end-to-end de bluesb_plus.cpr a CPCSyntaxError (CPC 6128 Plus).
+smoke_plus.py - Verificacio automatica end-to-end de bluesb_plus.cpr a CPCSyntaxError
+(suporta cpc6128plus, cpc464plus 64K i gx4000 64K).
 """
+import argparse
 import json
 import os
 import re
@@ -90,11 +92,32 @@ def crop_cpc_display(im):
 
 
 def main():
+    parser = argparse.ArgumentParser(description="Smoke test end-to-end per a bluesb_plus.cpr")
+    parser.add_argument(
+        "--model",
+        choices=["cpc6128plus", "cpc464plus", "gx4000"],
+        default="cpc6128plus",
+        help="Model a emular a CPCSyntaxError",
+    )
+    parser.add_argument(
+        "--out-prefix",
+        default=None,
+        help="Prefix dels fitxers de sortida (defecte: 'plus' per cpc6128plus, nom del model altrament)",
+    )
+    args = parser.parse_args()
+    prefix = args.out_prefix or ("plus" if args.model == "cpc6128plus" else args.model)
+    fire_key = "ControlLeft" if args.model == "gx4000" else "Space"
+
     os.makedirs(OUT_DIR, exist_ok=True)
     syms = load_map_syms()
 
+    ini_path = os.path.join(OUT_DIR, f"cpcse_prof_{args.model}.ini")
+    ram_kb = 128 if args.model == "cpc6128plus" else 64
+    with open(ini_path, "w", encoding="utf-8") as f:
+        f.write(f"model={args.model}\nram={ram_kb}\ngx4000ram128=0\njoystick=1\n")
+
     proc = subprocess.Popen(
-        [CPCSE, "-O", "system.model=3", "--api=%d" % PORT, "--load", CPR_PATH],
+        [CPCSE, "--machine", ini_path, "--api=%d" % PORT, "--load", CPR_PATH],
         cwd=PROJ,
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
@@ -113,43 +136,44 @@ def main():
 
         st = cli.cmd({"cmd": "status"})
         print("CPCSE Status:", st.get("model"), "pc=0x%04X" % st.get("pc", 0))
+        assert st.get("model") == args.model, f"Expected model={args.model}, got {st.get('model')}"
 
         # Wait for cartridge boot -> Splash screen (F1 load + mus_init)
         cli.frames(130)
-        p_splash = os.path.join(OUT_DIR, "plus_shot_splash.png")
+        p_splash = os.path.join(OUT_DIR, f"{prefix}_shot_splash.png")
         cli.screenshot(p_splash)
 
-        # Space -> Select (wait 60f past zx0_decompress(SELECT_P) + f_save_bg)
-        cli.key("Space", 60)
-        p_sel_j = os.path.join(OUT_DIR, "plus_shot_sel_jake.png")
+        # Fire/Space -> Select (wait 60f past zx0_decompress(SELECT_P) + f_save_bg)
+        cli.key(fire_key, 60)
+        p_sel_j = os.path.join(OUT_DIR, f"{prefix}_shot_sel_jake.png")
         cli.screenshot(p_sel_j)
 
         # ArrowRight -> Select (Elwood spotlight gold)
         cli.key("ArrowRight", 15)
-        p_sel_e = os.path.join(OUT_DIR, "plus_shot_sel_elwood.png")
+        p_sel_e = os.path.join(OUT_DIR, f"{prefix}_shot_sel_elwood.png")
         cli.screenshot(p_sel_e)
         im_sj = Image.open(p_sel_j).convert("RGB")
         im_se = Image.open(p_sel_e).convert("RGB")
         # Spotlight center pixel at left (230,220) vs right (410,220) must differ!
         assert im_sj.getpixel((230, 220)) != im_se.getpixel((230, 220)), "Select spotlight did not toggle to Elwood!"
 
-        # ArrowLeft -> back to Jake, Space -> Map L1
+        # ArrowLeft -> back to Jake, Fire/Space -> Map L1
         cli.key("ArrowLeft", 15)
-        cli.key("Space", 50)
-        p_map = os.path.join(OUT_DIR, "plus_shot_map.png")
+        cli.key(fire_key, 50)
+        p_map = os.path.join(OUT_DIR, f"{prefix}_shot_map.png")
         cli.screenshot(p_map)
         choice = cli.read_u8(syms["_g_player_choice"])
         print("Map L1 player_choice:", choice)
         assert choice == 0, f"Expected Jake (0), got {choice}"
 
-        # Space -> Load L1 (wait dynamically for g_plus_hud_split == 1)
-        cli.key("Space", 0)
+        # Fire/Space -> Load L1 (wait dynamically for g_plus_hud_split == 1)
+        cli.key(fire_key, 0)
         for _ in range(45):
             cli.frames(10)
             if cli.read_u8(syms["_g_plus_hud_split"]) == 1:
                 break
         assert cli.read_u8(syms["_g_plus_hud_split"]) == 1, "Failed to enter L1!"
-        p_l1 = os.path.join(OUT_DIR, "plus_shot_l1.png")
+        p_l1 = os.path.join(OUT_DIR, f"{prefix}_shot_l1.png")
         cli.screenshot(p_l1)
 
         px0 = cli.read_u16(syms["_s_px8"]) >> 3
@@ -158,22 +182,21 @@ def main():
         print("L1 init: px=%d cam=(%d,%d) sscr=0x%02X pc=0x%04X" % (
             px0, cx0, cy0, cli.read_u8(syms["_g_plus_sscr"]), cli.cmd({"cmd": "status"})["pc"]))
 
-        # Walk Right across DEAD_R to exercise inverted HSCR + 0x80 mask + HW sprites
-        for _ in range(48):
-            cli.key("ArrowRight", 2)
+        # Walk Right across DEAD_R (88 px) to exercise inverted HSCR + 0x80 mask + HW sprites
+        cxn = 0
+        for step_idx in range(200):
+            cli.key("ArrowRight", 1)
+            if (step_idx + 1) % 5 == 0:
+                cxn = cli.read_u16(syms["_g_cam_x_px"])
+                if cxn >= 16:
+                    break
         pxn = cli.read_u16(syms["_s_px8"]) >> 3
         cxn = cli.read_u16(syms["_g_cam_x_px"])
-        # Fallback if ArrowRight tap was too short per loop: try "s" hold steps
-        if cxn == 0:
-            for _ in range(48):
-                cli.key("s", 2)
-            pxn = cli.read_u16(syms["_s_px8"]) >> 3
-            cxn = cli.read_u16(syms["_g_cam_x_px"])
-        p_scroll = os.path.join(OUT_DIR, "plus_shot_scroll.png")
+        p_scroll = os.path.join(OUT_DIR, f"{prefix}_shot_scroll.png")
         cli.screenshot(p_scroll)
         print("  L1 Mid-Scroll: px=%d cam_x_px=%d sscr=0x%02X" % (
             pxn, cxn, cli.read_u8(syms["_g_plus_sscr"])))
-        assert cxn > 0, "Expected L1 walk to scroll g_cam_x_px > 0"
+        assert cxn >= 16, f"Expected L1 walk to scroll g_cam_x_px >= 16, got {cxn} (px={pxn})"
 
         # Test sequential L1->Map->L2->L3->L4->L5->L6 transitions
         lvl_shots = [p_l1]
@@ -188,9 +211,9 @@ def main():
             assert cli.read_u8(syms["_g_plus_hud_split"]) == 0, f"L{lvl} did not enter FRONT_MAP!"
             cli.frames(50)
             if lvl == 1:
-                p_map2 = os.path.join(OUT_DIR, "plus_shot_map_l2.png")
+                p_map2 = os.path.join(OUT_DIR, f"{prefix}_shot_map_l2.png")
                 cli.screenshot(p_map2)
-            cli.key("Space", 0)
+            cli.key(fire_key, 0)
             for _ in range(45):
                 cli.frames(10)
                 if cli.read_u8(syms["_g_plus_hud_split"]) == 1:
@@ -198,7 +221,7 @@ def main():
             assert cli.read_u8(syms["_g_plus_hud_split"]) == 1, f"Failed to enter L{lvl+1}!"
             got_lvl = cli.read_u8(syms["_g_map_level"])
             assert got_lvl == lvl, f"Expected map_level={lvl}, got {got_lvl}"
-            lp = os.path.join(OUT_DIR, f"plus_shot_l{lvl+1}.png")
+            lp = os.path.join(OUT_DIR, f"{prefix}_shot_l{lvl+1}.png")
             cli.screenshot(lp)
             lvl_shots.append(lp)
             print("Loaded L%d: cam=(%d,%d) sscr=0x%02X hud_split=%d" % (
@@ -208,7 +231,7 @@ def main():
                 cli.read_u8(syms["_g_plus_sscr"]),
                 cli.read_u8(syms["_g_plus_hud_split"])))
 
-        # Composite verify_plus_all.png (3x4 grid: Splash, SelJ, SelE, Map L1, Map L2, L1..L6)
+        # Composite verify_<prefix>_all.png (3x4 grid: Splash, SelJ, SelE, Map L1, Map L2, L1..L6)
         grid_imgs = [
             ("SPLASH", p_splash),
             ("SELECT JAKE", p_sel_j),
@@ -227,7 +250,7 @@ def main():
             x, y = 8 + c * (tw + 8), 8 + r * (th + 22)
             canvas.paste(im, (x, y + 14))
             dr.text((x + 4, y), lbl, fill=(240, 230, 120))
-        out_all = os.path.join(OUT_DIR, "verify_plus_all.png")
+        out_all = os.path.join(OUT_DIR, f"verify_{prefix}_all.png")
         canvas.save(out_all)
 
         # Closeup composite: L1 full, Scroll shot, L3, L6
@@ -246,7 +269,7 @@ def main():
             x, y = 4 + c * (cw + 4), 4 + r * (ch + 20)
             c2.paste(im, (x, y + 16))
             dr2.text((x + 4, y), lbl, fill=(140, 230, 255))
-        out_close = os.path.join(OUT_DIR, "verify_plus_closeup.png")
+        out_close = os.path.join(OUT_DIR, f"verify_{prefix}_closeup.png")
         c2.save(out_close)
         print("OK:", out_all, out_close)
     finally:

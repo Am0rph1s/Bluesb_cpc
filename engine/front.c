@@ -1,8 +1,8 @@
 #include "fdc.h"
 #include "front.h"
 #ifdef PLUS_BUILD
-#include "plus_front_tables.h"
 #include "plus_asic.h"
+#include "plus_rom_addrs.h"
 #elif defined(DANDANATOR_BUILD)
 #include "ddn_front_tables.h"
 #else
@@ -56,8 +56,14 @@ static u8 f_fkey_pressed(void) {
         jr      z, 00011$
         ld      e, #9
         call    00010$
+#ifdef PLUS_BUILD
+        and     #0x30             ;; Joy0_Fire1 (bit 4) o Joy0_Fire2 (bit 5), actiu-baix
+        cp      #0x30
+        jr      z, 00012$
+#else
         and     #0x10             ;; Joy0_Fire1 = 0x1009 (actiu-baix)
         jr      nz, 00012$
+#endif
 00011$: ld      hl, #_f_fkres
         inc     (hl)              ;; premut -> 1
         jr      00012$
@@ -296,7 +302,11 @@ static void f_map_leg(u8 j) {
 // Seqüències DOS tal qual (game.c: 0135/00dd/01d5/022d, 1-indexades -> aquí
 // 0-indexades). Tot C: sense ASM delicat.
 static u16 f_rowaddr(u8 y, u8 xb) {
+#ifdef PLUS_BUILD
+    return (u16)0x8000u + (u16)(y >> 3) * 80 + xb + ((u16)(y & 7) << 11);
+#else
     return (u16)0xC000 + (u16)(y >> 3) * 80 + xb + ((u16)(y & 7) << 11);
+#endif
 }
 // Seqüències DOS (game.c) mapejades a la cua: Jake dansa (0135: 52 passos),
 // Jake idle (00dd: 50, amb wrap a entrada 4 com el DOS), Elwood dansa-A
@@ -424,6 +434,7 @@ static void f_fpal(const u8* palhw) __z88dk_fastcall {
 // no s'atura mai. Dests (EQU front_ext): splash+mapa a fixa, select al
 // propi banc C4 (l'unic llegible sense paginar).
 // OJO: MAI a 0x8000 (hi viu el motor FDC banked: suicidi, vist 12/10/26).
+#ifndef PLUS_BUILD
 static void f_load(const DiskFileDesc* f, u8 bank, const void* dst) {
     u8 ok = 0, t;
     for (t = 0; t < 3 && !ok; t++) {
@@ -441,6 +452,7 @@ static void f_load(const DiskFileDesc* f, u8 bank, const void* dst) {
         while (1) { }
     }
 }
+#endif
 
 // Les pantalles del FRONT son imatges de 200 linies (160x200); el joc fa
 // servir R6=22 (176 linies, HUD a sota). Cal mostrar les 25 files mentre dura
@@ -465,7 +477,11 @@ static void f_crtc_200(void) {
         out     (c), a
         ld      bc, #0xBC0C
         out     (c), c
+#ifdef PLUS_BUILD
+        ld      a, #0x20
+#else
         ld      a, #0x30
+#endif
         ld      b, #0xBD
         out     (c), a
         ld      bc, #0xBC06
@@ -487,7 +503,11 @@ static void f_crtc_200(void) {
 // a fmap_zx (front_run el carrega al splash; front_map el carrega nomes).
 static void f_map_draw(void) {
     u8 j, lvl;
+#ifdef PLUS_BUILD
+    plus_rom_zx0(ROM_SLOT_FMAP, (const void*)PLUS_FMAP_ADDR, (void*)0x8000);
+#else
     zx0_decompress((const void*)fmap_zx, (void*)0xC000);
+#endif
     f_fpal(g_pal_fmap);
     lvl = g_map_level;
     if (lvl > 5) lvl = 5;
@@ -517,9 +537,11 @@ static void f_map_wait(u8 auto_exit) {
 // select. El mapa queda a VRAM mentre load_level_packages fa les lectures FDC.
 void front_map(void) {
     f_crtc_200();
+#ifndef PLUS_BUILD
     fdc_set_stay_on(1);
     f_load(&g_file_fmap, 0xC0, (void*)fmap_zx);
     fdc_motor_off();
+#endif
     f_map_draw();
     f_map_wait(1);
 }
@@ -528,6 +550,22 @@ void front_run(void) {
     u8 d;
 
     f_crtc_200();
+#ifdef PLUS_BUILD
+    plus_rom_zx0(ROM_SLOT_FSPLASH, (const void*)PLUS_FSPLASH_ADDR, (void*)0x8000);
+    f_fpal(g_pal_fsplash);
+    g_rom_mus_slot = ROM_SLOT_MUS0;
+    g_rom_song_addr = PLUS_SONG_INTRO_ADDR;
+    g_mus_hold = 0;
+    mus_init();
+
+    while (f_fkey_pressed()) { }
+    while (!f_fkey_pressed()) { }
+
+    // 2. SELECT Jake/Elwood
+    plus_rom_zx0(ROM_SLOT_FSPLASH, (const void*)PLUS_FSELECT_ADDR, (void*)0x8000);
+    f_fpal(g_pal_fselect);
+    f_save_bg();
+#else
     fdc_set_stay_on(1);
 
     // 1. SPLASH: carrega MUSBANK + les 3 pantalles a RAM
@@ -550,6 +588,7 @@ void front_run(void) {
     zx0_decompress((const void*)fsel_zx, (void*)0xC000);
     f_fpal(g_pal_fselect);
     f_save_bg();
+#endif
 
     f_choice = 0;
     f_focus();

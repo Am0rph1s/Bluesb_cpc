@@ -15,7 +15,11 @@
 #include "fdc.h"
 #include "front.h"
 #include "mus.h"
+#ifdef DANDANATOR_BUILD
+#include "ddn_disk_tables.h"
+#else
 #include "disk_tables.h"
+#endif
 #include "sprite.h"
 #include "moving.h"
 #include "enemy.h"

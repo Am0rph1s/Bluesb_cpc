@@ -2334,6 +2334,9 @@ def main():
         if subprocess.call(args) != 0:
             print("\n[FATAL] El DSK no passa la verificacio (%s)." % smoke)
             sys.exit(1)
+    if "--dandanator" in sys.argv:
+        import build_dandanator
+        build_dandanator.build_all(force=force)
     print()
 
 

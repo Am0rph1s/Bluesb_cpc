@@ -1,6 +1,10 @@
 #include "fdc.h"
 #include "front.h"
+#ifdef DANDANATOR_BUILD
+#include "ddn_front_tables.h"
+#else
 #include "front_tables.h"
+#endif
 
 // ============================================================
 // front.c - FRONT banked (C4:0x4000, overlay d'arrencada).

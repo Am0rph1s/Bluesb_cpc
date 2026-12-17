@@ -239,8 +239,8 @@ _plus_spr_apply::
 ;; void plus_spr_upload(const u8* src_128) -- HL = src_128 (in current bank)
 ;; Phase 1 (EI enabled): unpacks/flips/clips/grates 128B -> 256B into PLUS_STAGE
 ;; (0xBA00..0xBAFF) directly in central RAM (isr_plus preserves _g_bank).
-;; Phase 2: copies 256B -> ASIC 0x4000 + slot*256 in eight 32B DI bursts
-;; (~2.2 scanlines DI per burst) so PRI raster IRQs are never blocked.
+;; Phase 2: copies 256B -> ASIC 0x4000 + slot*256 in sixteen 16B DI bursts
+;; (~1.4 scanlines DI per burst) so PRI raster IRQs are never delayed.
 ;; ----------------------------------------------------------------------------
 _plus_spr_upload::
         ld de, #PLUS_STAGE
@@ -381,18 +381,18 @@ up_gr_skip:
         djnz up_gr_row
 
 up_copy_asic:
-        ;; Phase 2: copy PLUS_STAGE (256B) -> ASIC sprite slot in 8 x 32B DI bursts
+        ;; Phase 2: copy PLUS_STAGE (256B) -> ASIC sprite slot in 16 x 16B DI bursts
         ld hl, #PLUS_STAGE
         ld a, (_g_plus_spr_slot)
         and #0x0F
         add a, #0x40
         ld d, a
         ld e, #0
-        ld a, #8
+        ld a, #16
         ld (up_row), a
 up_copy_lp:
         call asic_enter
-        .rept 32
+        .rept 16
         ldi
         .endm
         call asic_exit

@@ -29,7 +29,7 @@ En CPC Plus, `OUT (0x7F00), 0xB8` mapeja la pàgina de registres I/O de l'ASIC a
 
 - Totes les rutines d'accés ASIC (`plus_asic.s` i `isr_plus.s`) resideixen a `_CODE` (`0x0100..0x3FFF`).
 - Les escriptures de registres curtes s'executen amb interrupcions deshabilitades (`di`).
-- `_plus_spr_upload` desempaqueta, gira (H-flip), retalla i emmascara la reixa de L1 directament amb **interrupcions habilitades (`EI`)** cap al buffer central `PLUS_STAGE = 0xBA00..0xBAFF` (256 B) llegint del banc actiu (la `isr_plus.s` preserva `_g_bank`), i tot seguit copia els 256 bytes a la VRAM de sprites ASIC (`0x4000 + slot*256`) en 8 ràfegues curtes de 32 bytes (`32× LDI`, ~2,2 línies `DI` per ràfega) perquè la `PRI` no quedi mai bloquejada.
+- `_plus_spr_upload` desempaqueta, gira (H-flip), retalla i emmascara la reixa de L1 directament amb **interrupcions habilitades (`EI`)** cap al buffer central `PLUS_STAGE = 0xBA00..0xBAFF` (256 B) llegint del banc actiu (la `isr_plus.s` preserva `_g_bank`), i tot seguit copia els 256 bytes a la VRAM de sprites ASIC (`0x4000 + slot*256`) en 16 ràfegues curtes de 16 bytes (`16× LDI`, ~1,4 línies `DI` per ràfega) perquè la `PRI` no quedi mai endarrerida.
 - Un cop acabada l'escriptura ASIC, sempre s'executa `0x7FA0` i es restaura el banc actiu `(_g_bank)` a `0x7F00` abans d'`ei`.
 
 ## 3. Paletes de 12 bits (4.096 colors DOS)
@@ -65,7 +65,7 @@ El joc renderitza un únic buffer de camp de joc a `0xC000` (sense doble buffer 
   - **Fase 0 (`PRI = 158`)**: posa `SSCR = 0` (`0x6804`), neteja `pen 11` (`0x6416`) abans de copiar `_g_plus_hud_pal12` amb 32× `LDI` desenrotllats (`0x6400`), i programa `PRI = 178` amb marge segur abans de `SPLT = 159`.
   - **Fase 1 (`PRI = 178`)**: restaura `_g_plus_sscr` a `0x6804`, carrega `_g_plus_bg_pal12` a `0x6400`, reprograma `PRI = 158`, avança `_g_ticks += 6` (50 Hz) i crida `_mus_play`.
 
-## 6. Soft Scroll Horitzontal (`SSCR 0x6804`) i Commit Atòmic en VBLANK
+## 6. Soft Scroll Horitzontal (`SSCR 0x6804`) i Commit en Dues Fases (`PRI = 178`)
 
 El registre `HSCR` de l'ASIC (`0x6804` bits `3..0`) desplaça la imatge CRTC cap a la **dreta** en passos de píxel Mode 2 (`4` per píxel Mode 0) i el bit 7 (`0x80`) estén la vora esquerra 1 caràcter per amagar la columna d'entrada:
 
@@ -74,7 +74,10 @@ El registre `HSCR` de l'ASIC (`0x6804` bits `3..0`) desplaça la imatge CRTC cap
   - `h = (g_cam_x4 << 2) - g_cam_x_px` (`0..3`)
   - `SSCR = 0x80 | (h << 2)` i `g_vram_start = camera_ma(g_cam_x4, g_cam_row)` directament.
 - A les habitacions (`s_in_room != 0`), `SSCR = 0` per mostrar els 40 caràcters complets.
-- **Commit atòmic en VBLANK**: `main.c` espera `cpc_wait_vsync_start()` (25 Hz) abans d'aplicar `crtc_set_display_start()`, `plus_set_scroll()`, tots els 16 sprites HW i els canvis de VRAM, eliminant el retard d'1 frame respecte al fons i mantenint el raster `PRI = 158` sense parpelleig del HUD.
+- **Sincronització en dues fases (`src/main.c`)**:
+  1. **Fase A (pre-pintat vertical fora de pantalla)**: abans d'esperar el final de camp, si `s_mn_move_y != 0`, `render_row()` repinta les files noves usant **`old_x4`** (no `g_cam_x4`) dins la franja fora de pantalla del ring CRTC (224 words lliures), evitant qualsevol solapament fins i tot en scroll diagonal.
+  2. **Fase B (espera al final de camp visible)**: `plus_wait_frame_end()` espera l'increment de `g_ticks` disparat a `PRI = 178` (`isr_split_bg`), deixant ~114 línies de blanking abans de la línia 0 del frame següent.
+  3. **Fase C (commit en blanking abans de scanline 0)**: aplica `crtc_set_display_start()`, `plus_set_scroll()`, `moving_restore()`, el repintat d'entrada horitzontal (`render_column()` col `38..39` o `0..1` segons `s_mn_move_x`, que també completa les cantonades diagonals), cintes, `world_flush_repaints()`, `moving_draw()` i tot seguit tots els sprites maquinari (`0..15`) i el HUD. Això elimina tant l'aparició de tiles anteriors a la columna 0/39 com el parpelleig de files superiors/inferiors en scroll vertical ràpid.
 - Els sprites maquinari usen coordenades en píxels de món menys `g_cam_x_px`, quedant fixos al píxel sobre els tiles del terra en tots els passos `h = 0..3` tant cap a la dreta com cap a l'esquerra.
 
 ## 7. Compilació i verificació

@@ -16,6 +16,7 @@
         .area _CODE
 
 _video_init::
+        call    _plus_palette_black
         di
         ld      bc, #0x7F8C
         out     (c), c
@@ -34,7 +35,8 @@ _video_init::
         cp      #0x0E
         jr      nz, 1$
 
-        jp      _plus_palette_restore
+        ei
+        ret
 
 _palette_black::
         jp      _plus_palette_black

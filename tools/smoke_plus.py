@@ -159,14 +159,14 @@ def main():
             px0, cx0, cy0, cli.read_u8(syms["_g_plus_sscr"]), cli.cmd({"cmd": "status"})["pc"]))
 
         # Walk Right across DEAD_R to exercise inverted HSCR + 0x80 mask + HW sprites
-        for _ in range(36):
+        for _ in range(48):
             cli.key("ArrowRight", 2)
         pxn = cli.read_u16(syms["_s_px8"]) >> 3
         cxn = cli.read_u16(syms["_g_cam_x_px"])
-        # Fallback if ArrowRight tap was too short per loop: try KeyS hold steps
+        # Fallback if ArrowRight tap was too short per loop: try "s" hold steps
         if cxn == 0:
-            for _ in range(36):
-                cli.key("KeyS", 2)
+            for _ in range(48):
+                cli.key("s", 2)
             pxn = cli.read_u16(syms["_s_px8"]) >> 3
             cxn = cli.read_u16(syms["_g_cam_x_px"])
         p_scroll = os.path.join(OUT_DIR, "plus_shot_scroll.png")

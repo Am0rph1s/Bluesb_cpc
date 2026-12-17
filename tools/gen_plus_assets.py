@@ -54,6 +54,18 @@ import gen_enemy5_frames as ge5  # noqa: E402
 import gen_enemy6_frames as ge6  # noqa: E402
 import gen_select_dance as gsd  # noqa: E402
 
+# Pens reservats a la paleta de sprites per a Jake, Elwood, caixa, globus, paraigues i bombolla (MAG.CK1)
+LOCKED_SPR_PENS = (4, 5, 6, 7, 8, 11, 12, 13, 15)
+FREE_SPR_PENS = (1, 2, 3, 9, 10, 14)
+
+
+def _rgb12_dist2(c1, c2):
+    return (c1[0] - c2[0]) ** 2 + (c1[1] - c2[1]) ** 2 + (c1[2] - c2[2]) ** 2
+
+
+def remap_nibble_bytes(buf, lut):
+    return bytes(((lut[(b >> 4) & 0x0F] << 4) | lut[b & 0x0F]) for b in buf)
+
 GAME_FRAMES_JAKE = [
     ("idle", 1), ("walk1", 2), ("walk2", 0), ("walk3", 3),
     ("jump", 7), ("ladder_back", 8),
@@ -350,7 +362,6 @@ def build_tilesets_plus():
         _, _, ck_pal12, _ = extract_ilbm_pal12(os.path.join(BBDATA, LEVEL_CK1[lid]))
         level_bg_pals.append(ck_pal12)
         open(os.path.join(OUT_DIR, f"LEVEL_BG_{lid}.PAL12"), "wb").write(rgb12_to_asic_bytes(ck_pal12))
-        open(os.path.join(OUT_DIR, f"LEVEL_SPR_{lid}.PAL12"), "wb").write(rgb12_to_asic_bytes(ck_pal12[1:]))
 
         src_png = os.path.join(GRAPHICS_EDIT, LEVEL_FOLDERS[lid], "tileset_dos.png")
         im_dos = Image.open(src_png)
@@ -378,15 +389,43 @@ def build_tilesets_plus():
             # Preservem els 2 pixels finals/inicials nets en color 11 (vora fosca) sense taques negres fora de lloc.
             pass
 
-        # Reemap exacte TILESETC<lid>.BIN -> TILESET<lid>.BIN per obtenir la compactacio 1:1
+        # Reconstruccio exacta de tile_order (pack_level.py ordena ascendentment + switch_targets al final)
         ts_c = open(os.path.join(BBDATA, f"TILESETC{lid}.BIN"), "rb").read()
         ts_f = open(os.path.join(BBDATA, f"TILESET{lid}.BIN"), "rb").read()
+        m_orig = open(os.path.join(BBDATA, f"MAP{lid}.BIN"), "rb").read()
+        m_comp = open(os.path.join(BBDATA, f"MAPC{lid}.BIN"), "rb").read()
+        r_orig = open(os.path.join(BBDATA, f"ROOMS{lid}.BIN"), "rb").read()
+        r_comp = open(os.path.join(BBDATA, f"ROOMSC{lid}.BIN"), "rb").read()
+        t_orig = open(os.path.join(BBDATA, f"TRIG{lid}.BIN"), "rb").read()
+        t_comp = open(os.path.join(BBDATA, f"TRIGC{lid}.BIN"), "rb").read()
         full_classic = [ts_f[k * 64:(k + 1) * 64] for k in range(256)]
+        exact_map = {}
+        for a, b in zip(m_comp, m_orig):
+            exact_map[a] = b
+        for a, b in zip(r_comp, r_orig):
+            exact_map[a] = b
         comp_plus = bytearray()
+        prev = -1
         for k in range(len(ts_c) // 64):
             cblk = ts_c[k * 64:(k + 1) * 64]
-            orig = full_classic.index(cblk)
+            if k in exact_map:
+                orig = exact_map[k]
+            else:
+                op_c, b6_c = t_comp[k * 5 + 2], t_comp[k * 5 + 3]
+                cands = [
+                    i for i in range(prev + 1, 256)
+                    if full_classic[i] == cblk and t_orig[i * 10 + 2] == op_c and t_orig[i * 10 + 6] == b6_c
+                ]
+                if not cands:
+                    cands = [
+                        i for i in (15, 241, 245, 246)
+                        if full_classic[i] == cblk and t_orig[i * 10 + 2] == op_c and t_orig[i * 10 + 6] == b6_c
+                    ]
+                assert cands, f"TILESETP{lid}: no match for compact tile {k}"
+                orig = cands[0]
             comp_plus += full_plus[orig]
+            if orig > prev:
+                prev = orig
 
         out_p = os.path.join(OUT_DIR, f"TILESETP{lid}.BIN")
         open(out_p, "wb").write(bytes(comp_plus))
@@ -395,7 +434,14 @@ def build_tilesets_plus():
     return level_bg_pals
 
 
-def build_players_and_extra_plus(spr_frames):
+def build_players_and_extra_plus(spr_frames, mag_pal12):
+    player_lut = list(range(16))
+    player_lut[0] = 0
+    player_lut[10] = 8  # estrelles Elwood dazed -> cyan #4AF (com Jake)
+    for p in range(1, 16):
+        if p not in LOCKED_SPR_PENS and p != 10:
+            player_lut[p] = min(LOCKED_SPR_PENS, key=lambda k: _rgb12_dist2(mag_pal12[p], mag_pal12[k]))
+
     # Jake (29 frames x 240 B = 6960 B)
     jake = bytearray()
     for _, idx in GAME_FRAMES_JAKE:
@@ -403,7 +449,9 @@ def build_players_and_extra_plus(spr_frames):
             spr_frames, idx, is_swim=(idx in (45, 46, 47, 48, 49)), is_float=(idx == 39)
         )
     assert len(jake) == len(GAME_FRAMES_JAKE) * 240
-    open(os.path.join(OUT_DIR, "JAKE_P.BIN"), "wb").write(bytes(jake))
+    jake_bytes = remap_nibble_bytes(jake, player_lut)
+    assert all(p == 0 or p in LOCKED_SPR_PENS for b in jake_bytes for p in ((b >> 4) & 0xF, b & 0xF))
+    open(os.path.join(OUT_DIR, "JAKE_P.BIN"), "wb").write(jake_bytes)
 
     # Elwood (29 frames x 240 B = 6960 B)
     elwood = bytearray()
@@ -412,7 +460,9 @@ def build_players_and_extra_plus(spr_frames):
             spr_frames, idx, is_swim=(idx in ELWOOD_SWIM_SET), is_float=(idx == ELWOOD_FLOAT_IDX)
         )
     assert len(elwood) == len(GAME_FRAMES_ELWOOD) * 240
-    open(os.path.join(OUT_DIR, "ELWOOD_P.BIN"), "wb").write(bytes(elwood))
+    elwood_bytes = remap_nibble_bytes(elwood, player_lut)
+    assert all(p == 0 or p in LOCKED_SPR_PENS for b in elwood_bytes for p in ((b >> 4) & 0xF, b & 0xF))
+    open(os.path.join(OUT_DIR, "ELWOOD_P.BIN"), "wb").write(elwood_bytes)
 
     # EXTRA_P.BIN:
     #   +0   BOX (16x16 = 128 B) des del tile 19 de TILESETP0.BIN (convertit 2px/byte)
@@ -480,10 +530,11 @@ def build_players_and_extra_plus(spr_frames):
     bub_bytes = pack_nibble_box(bub_grid)
     assert len(bub_bytes) == 128
 
-    extra = box_bytes + balloon_bytes + umb_bytes + bub_bytes
+    extra = remap_nibble_bytes(box_bytes + balloon_bytes + umb_bytes + bub_bytes, player_lut)
     assert len(extra) == 736
+    assert all(p == 0 or p in LOCKED_SPR_PENS for b in extra for p in ((b >> 4) & 0xF, b & 0xF))
     open(os.path.join(OUT_DIR, "EXTRA_P.BIN"), "wb").write(extra)
-    print("PLAYERS_P: JAKE_P=%d B, ELWOOD_P=%d B, EXTRA_P=%d B" % (len(jake), len(elwood), len(extra)))
+    print("PLAYERS_P: JAKE_P=%d B, ELWOOD_P=%d B, EXTRA_P=%d B" % (len(jake_bytes), len(elwood_bytes), len(extra)))
 
 
 def pack_enemy_nibble_cell(px, w, h):
@@ -502,7 +553,7 @@ def pack_enemy_nibble_cell(px, w, h):
     return pack_nibble_box(box)
 
 
-def build_enemies_plus():
+def build_enemies_plus(level_bg_pals):
     def crop(px, w, h):
         xs = [x for y in range(h) for x in range(w) if px[y][x] != 0]
         ys = [y for y in range(h) for x in range(w) if px[y][x] != 0]
@@ -519,6 +570,8 @@ def build_enemies_plus():
             for x in range(x0, x1 + 1):
                 out[y - y0][x - x0] = px[y][x]
         return out, cw, ch
+
+    raw_cells = []
 
     # L1 (ENEMIP1): CELLS 0..12 + cell 13 projectiles + POSE_CELLS 14..15
     frs1 = load_sqv_frames(os.path.join(BBDATA, "ENEMI1.SQV"))
@@ -545,7 +598,8 @@ def build_enemies_plus():
         w, h, px = frs1[idx]
         px, w, h = crop(px, w, h)
         cells1[14 + pi] = pack_enemy_nibble_cell(px, w, h)
-    open(os.path.join(OUT_DIR, "ENEMIP1.BIN"), "wb").write(b"".join(cells1))
+    raw_cells1_proj = cells1[13]
+    raw_cells.append(cells1)
 
     # L2 (ENEMIP2)
     frs2 = load_sqv_frames(os.path.join(BBDATA, "ENEMI2.SQV"))
@@ -568,7 +622,7 @@ def build_enemies_plus():
                 if v:
                     pbox2[row_start + y][xm] = v
     cells2[13] = pack_nibble_box(pbox2)
-    open(os.path.join(OUT_DIR, "ENEMIP2.BIN"), "wb").write(b"".join(cells2))
+    raw_cells.append(cells2)
 
     # L3 (ENEMIP3)
     frs3 = load_sqv_frames(os.path.join(BBDATA, "ENEMI3.SQV"))
@@ -577,7 +631,7 @@ def build_enemies_plus():
         w, h, px = frs3[idx]
         px, w, h = crop(px, w, h)
         cells3[cell] = pack_enemy_nibble_cell(px, w, h)
-    cells3[13] = cells1[13]
+    cells3[13] = raw_cells1_proj
     for cell, fidx, row0, xs in ge3.PROJECTILE_CELLS:
         w, h, px = frs3[fidx]
         box = [[0] * 16 for _ in range(32)]
@@ -588,7 +642,7 @@ def build_enemies_plus():
                 p1 = px[y][xdos + 1] if (xdos + 1) < w else 0
                 box[row0 + y][xs + xm] = pick_dos_spr_pixel(p0, p1)
         cells3[cell] = pack_nibble_box(box)
-    open(os.path.join(OUT_DIR, "ENEMIP3.BIN"), "wb").write(b"".join(cells3))
+    raw_cells.append(cells3)
 
     # L4 (ENEMIP4)
     frs4 = load_sqv_frames(os.path.join(BBDATA, "ENEMI4.SQV"))
@@ -597,7 +651,7 @@ def build_enemies_plus():
         w, h, px = frs4[idx]
         px, w, h = crop(px, w, h)
         cells4[cell] = pack_enemy_nibble_cell(px, w, h)
-    open(os.path.join(OUT_DIR, "ENEMIP4.BIN"), "wb").write(b"".join(cells4))
+    raw_cells.append(cells4)
 
     # L5 (ENEMIP5)
     frs5 = load_sqv_frames(os.path.join(BBDATA, "ENEMI5.SQV"))
@@ -620,7 +674,7 @@ def build_enemies_plus():
                 if v:
                     pbox5[row_start + y][xm] = v
     cells5[13] = pack_nibble_box(pbox5)
-    open(os.path.join(OUT_DIR, "ENEMIP5.BIN"), "wb").write(b"".join(cells5))
+    raw_cells.append(cells5)
 
     # L6 (ENEMIP6)
     frs6 = load_sqv_frames(os.path.join(BBDATA, "ENEMI6.SQV"))
@@ -629,9 +683,75 @@ def build_enemies_plus():
         w, h, px = frs6[idx]
         px, w, h = crop(px, w, h)
         cells6[cell] = pack_enemy_nibble_cell(px, w, h)
-    cells6[13] = cells1[13]
-    open(os.path.join(OUT_DIR, "ENEMIP6.BIN"), "wb").write(b"".join(cells6))
-    print("ENEMIP1..6: 6 x 4096 B generats")
+    cells6[13] = raw_cells1_proj
+    raw_cells.append(cells6)
+
+    # Construeix LEVEL_SPR_0..5.PAL12 amb els 9 pens de Jake/Elwood fixats a MAG.CK1 i
+    # els 6 pens restants dedicats als colors unics d'enemics de cada nivell + remap
+    mag_pal = level_bg_pals[0]
+    level_spr_pals = []
+    for lid in range(6):
+        if lid == 0:
+            spr_pal = list(mag_pal)
+            final_cells = raw_cells[0]
+            avg_err = 0.0
+        else:
+            src_pal = level_bg_pals[lid]
+            counts = [0] * 16
+            for ci, cell_bytes in enumerate(raw_cells[lid]):
+                if lid in (2, 5) and ci == 13:
+                    continue
+                for b in cell_bytes:
+                    counts[(b >> 4) & 0xF] += 1
+                    counts[b & 0xF] += 1
+            counts[0] = 0
+
+            spr_pal = [(0, 0, 0)] * 16
+            for p in LOCKED_SPR_PENS:
+                spr_pal[p] = mag_pal[p]
+            cur_cols = [spr_pal[p] for p in LOCKED_SPR_PENS]
+            for slot in FREE_SPR_PENS:
+                best_p = None
+                best_score = -1
+                for p in range(1, 16):
+                    if counts[p] == 0:
+                        continue
+                    d = min(_rgb12_dist2(src_pal[p], cc) for cc in cur_cols)
+                    score = counts[p] * d
+                    if score > best_score:
+                        best_score = score
+                        best_p = p
+                if best_p is not None and best_score > 0:
+                    spr_pal[slot] = src_pal[best_p]
+                    cur_cols.append(src_pal[best_p])
+                else:
+                    spr_pal[slot] = (0, 0, 0)
+
+            enemy_lut = [0] + [
+                min(range(1, 16), key=lambda k: _rgb12_dist2(src_pal[p], spr_pal[k]))
+                for p in range(1, 16)
+            ]
+            l1_lut = [0] + [
+                min(range(1, 16), key=lambda k: _rgb12_dist2(mag_pal[p], spr_pal[k]))
+                for p in range(1, 16)
+            ]
+            tot_px = sum(counts) or 1
+            err_sum = sum(
+                counts[p] * (_rgb12_dist2(src_pal[p], spr_pal[enemy_lut[p]]) ** 0.5)
+                for p in range(1, 16) if counts[p] > 0
+            )
+            avg_err = err_sum / tot_px
+
+            final_cells = [
+                remap_nibble_bytes(cb, l1_lut if (lid in (2, 5) and ci == 13) else enemy_lut)
+                for ci, cb in enumerate(raw_cells[lid])
+            ]
+
+        level_spr_pals.append(spr_pal)
+        open(os.path.join(OUT_DIR, f"LEVEL_SPR_{lid}.PAL12"), "wb").write(rgb12_to_asic_bytes(spr_pal[1:]))
+        open(os.path.join(OUT_DIR, f"ENEMIP{lid+1}.BIN"), "wb").write(b"".join(final_cells))
+        print("ENEMIP%d: 4096 B, avg_rgb_err=%.2f" % (lid + 1, avg_err))
+    return level_spr_pals
 
 
 def build_machinery_and_gameover(spr_frames, level_bg_pals):
@@ -865,7 +985,7 @@ def build_hud_plus(spr_frames):
     return hud_pal12
 
 
-def render_preview(pal_splash, pal_select, pal_map, level_bg_pals, hud_pal12):
+def render_preview(pal_splash, pal_select, pal_map, level_bg_pals, level_spr_pals, hud_pal12):
     os.makedirs(os.path.dirname(PREVIEW_PATH), exist_ok=True)
     to_rgb8 = lambda c12: (c12[0] * 17, c12[1] * 17, c12[2] * 17)
 
@@ -940,11 +1060,21 @@ def render_preview(pal_splash, pal_select, pal_map, level_bg_pals, hud_pal12):
                         for xx in range(3):
                             canvas.putpixel((610 + (col_i * 4 + xb * 2 + px_i) * 2 + xx, 260 + y * 3 + yy), c)
 
-    # Fila inferior: L1..L6 enemics i mostra de tiles 12-bit DOS
+    # Fila inferior: L1..L6 enemics i mostra de tiles 12-bit DOS + Jake amb paleta de sprites del nivell
     for lid in range(6):
         pal = level_bg_pals[lid]
+        spal = level_spr_pals[lid]
         y_base = 405 + lid * 58
         dr.text((15, y_base), f"L{lid+1} DOS", fill=(220, 220, 230))
+        # Jake frame 0 amb spal[lid] per confirmar consistencia visual L1..L6
+        for y in range(30):
+            for x in range(16):
+                b = jraw[y * 8 + (x // 2)]
+                v = (b >> 4) & 15 if (x & 1) == 0 else (b & 15)
+                if v != 0:
+                    c = to_rgb8(spal[v])
+                    for xx in range(2):
+                        canvas.putpixel((22 + x * 2 + xx, y_base + 14 + y), c)
         # Tiles 0..11
         tp = open(os.path.join(OUT_DIR, f"TILESETP{lid}.BIN"), "rb").read()
         for t in range(min(12, len(tp) // 64)):
@@ -965,7 +1095,7 @@ def render_preview(pal_splash, pal_select, pal_map, level_bg_pals, hud_pal12):
                     b = ep[ce * 256 + y * 8 + (x // 2)]
                     v = (b >> 4) & 15 if (x & 1) == 0 else (b & 15)
                     if v != 0:
-                        c = to_rgb8(pal[v])
+                        c = to_rgb8(spal[v])
                         for xx in range(2):
                             canvas.putpixel((350 + ce * 38 + x * 2 + xx, y_base + 14 + y), c)
 
@@ -978,11 +1108,11 @@ def main():
     spr_frames = load_sqv_frames(os.path.join(BBDATA, "SPRITE.SQV"))
     pal_splash, pal_select, pal_map = build_front_plus(spr_frames)
     level_bg_pals = build_tilesets_plus()
-    build_players_and_extra_plus(spr_frames)
-    build_enemies_plus()
+    build_players_and_extra_plus(spr_frames, level_bg_pals[0])
+    level_spr_pals = build_enemies_plus(level_bg_pals)
     build_machinery_and_gameover(spr_frames, level_bg_pals)
     hud_pal12 = build_hud_plus(spr_frames)
-    render_preview(pal_splash, pal_select, pal_map, level_bg_pals, hud_pal12)
+    render_preview(pal_splash, pal_select, pal_map, level_bg_pals, level_spr_pals, hud_pal12)
 
 
 if __name__ == "__main__":

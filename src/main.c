@@ -194,8 +194,9 @@ void level_params_load(void) {
     u8 prev = bank_set(0xC1);
     cpct_memcpy(&s_lv, (const void*)0x7680, sizeof(LevelParams));
 #ifdef PLUS_BUILD
-    plus_set_bg_pal((const u8*)0x7780);
-    plus_set_spr_pal((const u8*)0x77A0);
+    // Nomes guarda a RAM; ASIC s'actualitza a palette_restore() quan el nivell ja es renderitzat
+    cpct_memcpy(g_plus_bg_pal12, (const void*)0x7780, 32);
+    cpct_memcpy(g_plus_spr_pal12, (const void*)0x77A0, 30);
 #else
     cpct_memcpy(palette_table, (const u8*)0x7680 + sizeof(LevelParams), 16);
 #endif
@@ -211,6 +212,14 @@ extern u8 is_floor_solid(u16 col, u16 row, i16 vy, u8 crouch);
 #define is_ceiling_solid(col, row) is_floor_solid((col), (row), -1, 0)
 
 static void world_flush_repaints(void) {
+#ifdef PLUS_BUILD
+    u8 i;
+    for (i = 0; i < s_rep_n; i++) {
+        render_tile_world(s_rep_tile[i], s_rep_col[i], s_rep_row[i],
+                          g_cam_x4, g_cam_row);
+    }
+    s_rep_n = 0;
+#else
     u8 i = 0;
     while (i < s_rep_n) {
         if (s_rep_pages[i] & (u8)((u8)1 << s_back_page)) {
@@ -231,6 +240,7 @@ static void world_flush_repaints(void) {
             i++;
         }
     }
+#endif
 }
 
 static u16 camera_ma(u16 x4, u16 row) {
@@ -245,6 +255,11 @@ static void plus_disable_split(void) {
     plus_set_split(0, 0x3000);
     plus_set_scroll(0);
     plus_spr_hide_all();
+}
+
+static void plus_wait_frame_end(void) {
+    u8 t = g_ticks;
+    while (g_ticks == t) { }
 }
 
 static void plus_put_c7_slot(u8 slot, const u8* src, i16 sx, i16 sy, u8 max_rows,
@@ -421,6 +436,7 @@ static void check_doors(void) {
 
 
 
+#ifndef PLUS_BUILD
 static void sync_backbuffer(i8 dx, i8 dy, u16 target_x4, u16 target_row) {
     if (dx > 0) {
         if (dx > 1) render_column(target_x4, target_row, 38);
@@ -441,6 +457,7 @@ static void sync_backbuffer(i8 dx, i8 dy, u16 target_x4, u16 target_row) {
         for (i = 0; i < (u8)(-dy) && i < 4; i++) render_row(target_x4, target_row, i);
     }
 }
+#endif
 
 #ifndef PLUS_BUILD
 static void carry_restore(u8 page) __naked {
@@ -1372,7 +1389,9 @@ void main(void) {
     hud_init();
     repaint_both_buffers();
     moving_draw(0, g_cam_x4, g_cam_row);
-#ifndef PLUS_BUILD
+#ifdef PLUS_BUILD
+    palette_restore();
+#else
     moving_draw(1, g_cam_x4, g_cam_row);
 #endif
 
@@ -1394,6 +1413,10 @@ void main(void) {
     s_mn_last_ticks = g_ticks;
 
     while (1) {
+        u16 prev_cam_row;
+#ifdef PLUS_BUILD
+        u16 old_x4;
+#endif
         dbg_border(0x5E);
         if (!stack_canary_ok()) {
             cpct_setBorder(0x4C);
@@ -1447,11 +1470,11 @@ void main(void) {
         bc_c = s_mn_crouch;
         bc_d = s_mn_grab;
         dbg_border(0x40);
-        {
-            u16 prev_cam_row = g_cam_row;
-            moving_update();
-            s_mn_move_y = (i8)(g_cam_row - prev_cam_row);
-        }
+        prev_cam_row = g_cam_row;
+        moving_update();
+#ifndef PLUS_BUILD
+        s_mn_move_y = (i8)(g_cam_row - prev_cam_row);
+#endif
         if (!s_in_room) {
             dbg_border(0x5E);
             enemy_update();
@@ -1561,6 +1584,7 @@ void main(void) {
                 moving_draw(1, g_cam_x4, g_cam_row);
 #endif
                 palette_restore();
+                prev_cam_row = g_cam_row;
             }
         }
 
@@ -1615,8 +1639,8 @@ void main(void) {
         // 3. Càmera i deadzone
 #ifdef PLUS_BUILD
         {
-            u16 old_x4 = g_cam_x4;
             u16 max_xpx = (u16)((s_lv.map_w_x2 - PLAY_CHARS) << 2);
+            old_x4 = g_cam_x4;
             s_ps_px = (i16)(s_px8 >> 3);
             s_ps_py = (i16)(s_py8 >> 3);
             if (!s_scrolling_locked && !s_dying_timer) {
@@ -1636,19 +1660,18 @@ void main(void) {
                     if (d > 2) d = 2;
                     if (g_cam_row + d > s_lv.max_cam_row) d = s_lv.max_cam_row - g_cam_row;
                     g_cam_row += d;
-                    s_mn_move_y = (i8)d;
                     s_cam_ydir = 0;
                 } else if (g_cam_row > 0 && (sy < DEAD_T || (s_cam_ydir && sy < 80))) {
                     u16 d = ((u16)(80 - sy) + 7) >> 3;
                     if (d > 2) d = 2;
                     if (d > g_cam_row) d = g_cam_row;
                     g_cam_row -= (u16)d;
-                    s_mn_move_y = (i8)(-(i8)d);
                     s_cam_ydir = 1;
                 } else {
                     s_cam_ydir = 0;
                 }
             }
+            s_mn_move_y = (i8)((i16)g_cam_row - (i16)prev_cam_row);
             g_cam_y_px = (u16)(g_cam_row << 3);
             {
                 u16 nx4 = (u16)((g_cam_x_px + 3u) >> 2);
@@ -1674,21 +1697,51 @@ void main(void) {
         g_vram_start = camera_ma(g_cam_x4, g_cam_row);
         s_mn_cur = select_player_anim(s_climb_prev, s_mn_move, s_mn_jump, s_mn_crouch, (i16)(s_ps_py - (i16)g_cam_y_px));
 
+        // Fase A: pre-pintat vertical fora de pantalla (old_x4 evita solapament amb el frame visible)
+        if (!s_in_room && s_mn_move_y != 0) {
+            u8 i;
+            if (s_mn_move_y > 0) {
+                for (i = 0; i < (u8)s_mn_move_y && i < 4; i++)
+                    render_row(old_x4, g_cam_row, (u8)(19 - i));
+            } else {
+                for (i = 0; i < (u8)(-s_mn_move_y) && i < 4; i++)
+                    render_row(old_x4, g_cam_row, i);
+            }
+        }
+
+        // Fase B: espera final de camp visible (PRI=178 + mus_play), ritme 25 Hz
         dbg_border(0x54);
-        cpc_wait_vsync_start();
+        plus_wait_frame_end();
         if ((u8)(g_ticks - s_mn_last_ticks) < 7) {
-            cpc_wait_vsync_start();
+            plus_wait_frame_end();
         }
         s_mn_last_ticks = g_ticks;
 
+        // Fase C: commit atomic en blanking abans de scanline 0
         crtc_set_display_start((u16)(0x3000u + g_vram_start));
         plus_set_scroll(s_plus_sscr);
 
-        dbg_border(0x52);
+        dbg_border(0x4C);
         if (!s_in_room) {
-            enemy_draw(0);
+            moving_restore(0, (s_mn_move_x != 0 || s_mn_move_y != 0));
+            moving_popup_restore(0);
+            dbg_border(0x57);
+            if (s_mn_move_x > 0) {
+                if (s_mn_move_x > 1) render_column(g_cam_x4, g_cam_row, 38);
+                render_column(g_cam_x4, g_cam_row, 39);
+            } else if (s_mn_move_x < 0) {
+                render_column(g_cam_x4, g_cam_row, 0);
+                if (s_mn_move_x < -1) render_column(g_cam_x4, g_cam_row, 1);
+            }
+            world_flush_repaints();
+            moving_draw(0, g_cam_x4, g_cam_row);
+            bc_a = 0;
+            moving_draw_conveyor_tiles();
+        } else {
+            world_flush_repaints();
         }
 
+        dbg_border(0x52);
         {
             u8 prev_b = bank_set(PLAYER_FRAMES_BANK);
             i16 cam_x = (i16)g_cam_x_px;
@@ -1762,22 +1815,10 @@ void main(void) {
             }
             bank_restore(prev_b);
         }
-
-        dbg_border(0x4C);
         if (!s_in_room) {
-            moving_restore(0, (s_mn_move_x != 0 || s_mn_move_y != 0));
-            moving_popup_restore(0);
-            dbg_border(0x57);
-            if (s_mn_move_x != 0 || s_mn_move_y != 0) {
-                sync_backbuffer(s_mn_move_x, s_mn_move_y, g_cam_x4, g_cam_row);
-            }
-            bc_a = 0;
-            moving_draw_conveyor_tiles();
-            world_flush_repaints();
-            moving_draw(0, g_cam_x4, g_cam_row);
-        } else {
-            world_flush_repaints();
+            enemy_draw(0);
         }
+
         dbg_border(0x47);
         hud_render(0, 0);
 

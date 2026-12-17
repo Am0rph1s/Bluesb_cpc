@@ -1,6 +1,9 @@
 #include "fdc.h"
 #include "front.h"
-#ifdef DANDANATOR_BUILD
+#ifdef PLUS_BUILD
+#include "plus_front_tables.h"
+#include "plus_asic.h"
+#elif defined(DANDANATOR_BUILD)
 #include "ddn_front_tables.h"
 #else
 #include "front_tables.h"
@@ -99,6 +102,13 @@ static u16 f_rowaddr(u8 y, u8 xb);
 // instantani, sense parpelleig. Es crida a l'inici i a cada canvi L/R.
 // (La vora es la negra standard del joc: el diag blau/vermell ja no cal.)
 static void f_focus(void) {
+#ifdef PLUS_BUILD
+    u8 r = f_choice;
+    plus_set_pen12(3,  r ? 0x0104u : 0x0EF7u);
+    plus_set_pen12(10, r ? 0x0106u : 0x0FFAu);
+    plus_set_pen12(2,  r ? 0x0EF7u : 0x0104u);
+    plus_set_pen12(9,  r ? 0x0FFAu : 0x0106u);
+#else
     __asm
         ld      bc, #0x7F00
         ld      a, #13
@@ -139,6 +149,7 @@ static void f_focus(void) {
 00177$: out     (c), a
         ret
     __endasm;
+#endif
 }
 // Blitter rapid (nucli sprite_blit_player del joc, sense bancs/camara/reixa:
 // el FRONT corre a C4 i no pot paginar C7). Files de 8 B a xb 19/43,
@@ -378,6 +389,11 @@ static u8 f_dir_mask(void) {
 }
 
 // Posa paleta HW (HL = taula 16 INKR) + vora negra.
+#ifdef PLUS_BUILD
+static void f_fpal(const u8* palhw) {
+    plus_set_bg_pal(palhw);
+}
+#else
 static void f_fpal(const u8* palhw) __z88dk_fastcall {
     __asm
         ld      d, #0            ;; D = pen 0..15
@@ -400,6 +416,7 @@ static void f_fpal(const u8* palhw) __z88dk_fastcall {
         ret
     __endasm;
 }
+#endif
 
 // Mostra una pantalla del prejoc (splash/select/mapa). Al SPLASH: carrega
 // les 3 (FDC silencios: la musica encara no ha arrencat) + MUSBANK, depack
@@ -429,6 +446,14 @@ static void f_load(const DiskFileDesc* f, u8 bank, const void* dst) {
 // servir R6=22 (176 linies, HUD a sota). Cal mostrar les 25 files mentre dura
 // el prejoc; video_init() torna a posar R6=22 en carregar el nivell.
 static void f_crtc_200(void) {
+#ifdef PLUS_BUILD
+    g_plus_hud_split = 0;
+    g_plus_pri_phase = 0;
+    plus_set_pri(0);
+    plus_set_split(0, 0x3000);
+    plus_set_scroll(0);
+    plus_spr_hide_all();
+#endif
     __asm
         ;; El GAME pot deixar el CRTC a la pagina oculta 0x8000 despres
         ;; dun frame de scroll. FRONT sempre dibuixa les pantalles a C000;
@@ -448,6 +473,14 @@ static void f_crtc_200(void) {
         ld      bc, #0xBD19
         out     (c), c
     __endasm;
+#ifdef PLUS_BUILD
+    __asm
+        ld      bc, #0xBC07
+        out     (c), c
+        ld      bc, #0xBD1E
+        out     (c), c
+    __endasm;
+#endif
 }
 
 // Dibuixa el mapa del nivell actual. El caller ha de tenir FMAP.ZX0 carregat

@@ -1,0 +1,48 @@
+#ifndef PLUS_ASIC_H
+#define PLUS_ASIC_H
+
+#include "cpctelera.h"
+
+#define PLUS_SPR_MAG_OFF  0x00
+#define PLUS_SPR_MAG_M0   0x0D  // X*4 (16px Mode-0), Y*1 (16 scanlines)
+#define PLUS_SPR_X_OFF    0     // Calibrat a CPCSyntaxError (Milestone 5)
+#define PLUS_SPR_Y_OFF    0
+
+// Paletes 12-bit ASIC en format cru (RB, 0G): ((R<<4)|B), G
+extern u8 g_plus_bg_pal12[32];
+extern u8 g_plus_spr_pal12[30];
+extern u8 g_plus_hud_pal12[32];
+
+// Estat Split-Screen / PRI a engine/isr.s i SSCR actual a engine/plus_asic.s
+extern volatile u8 g_plus_hud_split;
+extern volatile u8 g_plus_pri_phase;
+extern u8 g_plus_sscr;
+
+// Parametres globals per a plus_spr_apply / plus_spr_upload (resident _DATA)
+extern u8  g_plus_spr_slot;
+extern u8  g_plus_spr_flip;
+extern u8  g_plus_spr_clip;
+extern u8  g_plus_spr_grate;
+extern i16 g_plus_spr_x;
+extern i16 g_plus_spr_y;
+extern u8  g_plus_spr_mag;
+extern i16 g_plus_bubble_wx;
+extern i16 g_plus_bubble_wy;
+extern u8  g_plus_bubble_on;
+
+// Helpers residents (segurs des de qualsevol banc via bank_equ.s)
+void plus_set_bg_pal(const u8* pal32);
+void plus_set_spr_pal(const u8* pal30);
+void plus_set_hud_pal(const u8* pal32);
+void plus_palette_black(void);
+void plus_palette_restore(void);
+void plus_set_pen12(u8 pen, u16 rb_g);
+void plus_spr_hide_all(void);
+void plus_spr_hide(u8 slot);
+void plus_spr_apply(u8 slot);
+void plus_spr_upload(const u8* src_128);
+void plus_set_scroll(u8 sscr);
+void plus_set_split(u8 line, u16 ssa);
+void plus_set_pri(u8 line);
+
+#endif

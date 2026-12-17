@@ -15,7 +15,10 @@
 #include "fdc.h"
 #include "front.h"
 #include "mus.h"
-#ifdef DANDANATOR_BUILD
+#ifdef PLUS_BUILD
+#include "plus_disk_tables.h"
+#include "plus_asic.h"
+#elif defined(DANDANATOR_BUILD)
 #include "ddn_disk_tables.h"
 #else
 #include "disk_tables.h"
@@ -26,7 +29,11 @@
 #include "bank.h"
 #include "player_frames.h"
 #include "stack_canary.h"
+#ifdef PLUS_BUILD
+#include "plus_crt_addrs.h"
+#else
 #include "crt_addrs.h"
+#endif
 
 #include "level_params.h"
 
@@ -84,6 +91,16 @@ static void dbg_border(u8 col) {
 u16 g_cam_x4;
 u16 g_cam_row;
 static u8 s_cam_ydir;
+#ifdef PLUS_BUILD
+u16 g_cam_x_px;
+u16 g_cam_y_px;
+static u16 s_plus_pl_key[2];
+static u8  s_plus_pl_grate[2];
+static u16 s_plus_carry_key[2];
+static u8  s_plus_carry_grate;
+static u16 s_plus_bub_key;
+static u8  s_plus_sscr;
+#endif
 
 i16 s_px8, s_py8;
 i16 s_vx, s_vy;
@@ -174,13 +191,14 @@ void start(void) {
 LevelParams s_lv;
 
 void level_params_load(void) {
-    // El bloc de parametres del nivell es llegeix del paquet (Banc C1:0x7680)
-    // i es queda al resident: la part u8 (geometria, tiles, mides) es usa a
-    // cada frame; els valors de 16 bits (start, checkpoint, camera) tambe.
-    // La paleta es consumeix en carregar i no ocupa RAM resident.
     u8 prev = bank_set(0xC1);
     cpct_memcpy(&s_lv, (const void*)0x7680, sizeof(LevelParams));
+#ifdef PLUS_BUILD
+    plus_set_bg_pal((const u8*)0x7780);
+    plus_set_spr_pal((const u8*)0x77A0);
+#else
     cpct_memcpy(palette_table, (const u8*)0x7680 + sizeof(LevelParams), 16);
+#endif
     bank_restore(prev);
 }
 
@@ -219,7 +237,86 @@ static u16 camera_ma(u16 x4, u16 row) {
     return (u16)((row * 40 + x4) & 0x03FF);
 }
 
+#ifdef PLUS_BUILD
+static void plus_disable_split(void) {
+    g_plus_hud_split = 0;
+    g_plus_pri_phase = 0;
+    plus_set_pri(0);
+    plus_set_split(0, 0x3000);
+    plus_set_scroll(0);
+    plus_spr_hide_all();
+}
+
+static void plus_put_c7_slot(u8 slot, const u8* src, i16 sx, i16 sy, u8 max_rows,
+                             u8 flip, u8 grate, u16* key_cache, u16 new_key,
+                             u8* gr_cache, u8 new_gr) {
+    if (sy >= 160 || (i16)(sy + max_rows) <= 0 || sx <= -16 || sx >= 160) {
+        plus_spr_hide(slot);
+        return;
+    }
+    u8 skip = (sy < 0) ? (u8)(-sy) : 0;
+    i16 y_draw = (sy < 0) ? 0 : sy;
+    u8 clip = (u8)(max_rows - skip);
+    if ((i16)(y_draw + clip) > 160) clip = (u8)(160 - y_draw);
+    if (clip == 0) {
+        plus_spr_hide(slot);
+        return;
+    }
+    {
+        u16 k = (u16)((new_key & 0x3Fu) | ((u16)flip << 6) |
+                      ((u16)(skip & 0x0Fu) << 7) | ((u16)((clip - 1) & 0x0Fu) << 11));
+        if (*key_cache != k || (gr_cache && *gr_cache != new_gr)) {
+            *key_cache = k;
+            if (gr_cache) *gr_cache = new_gr;
+            g_plus_spr_slot = slot;
+            g_plus_spr_flip = flip;
+            g_plus_spr_clip = clip;
+            g_plus_spr_grate = grate;
+            plus_spr_upload(src + ((u16)skip << 3));
+        }
+    }
+    g_plus_spr_x = (i16)((sx << 2) + PLUS_SPR_X_OFF);
+    g_plus_spr_y = (i16)(y_draw + PLUS_SPR_Y_OFF);
+    g_plus_spr_mag = PLUS_SPR_MAG_M0;
+    plus_spr_apply(slot);
+}
+#endif
+
 static void repaint_both_buffers(void) {
+#ifdef PLUS_BUILD
+    plus_disable_split();
+    s_plus_pl_key[0] = s_plus_pl_key[1] = 0xFFFFu;
+    s_plus_pl_grate[0] = s_plus_pl_grate[1] = 0xFFu;
+    s_plus_carry_key[0] = s_plus_carry_key[1] = 0xFFFFu;
+    s_plus_carry_grate = 0xFFu;
+    s_plus_bub_key = 0xFFFFu;
+    s_plus_sscr = s_in_room ? 0u : 0x80u;
+    g_cam_x_px = (u16)(g_cam_x4 << 2);
+    g_cam_y_px = (u16)(g_cam_row << 3);
+    g_vram_start = camera_ma(g_cam_x4, g_cam_row);
+    s_cam_ydir = 0;
+    s_pending_x = 0;
+    s_pending_y = 0;
+    g_popup_timer = 0;
+    g_popup_drawn[0] = 0;
+    g_popup_drawn[1] = 0;
+    s_page_conveyor_phase[0] = (u8)(s_conveyor_phase + 0x80);
+    g_vram_base_hi = 0xC0;
+    s_back_page = 0;
+    if (s_in_room) {
+        render_room(0);
+    } else {
+        render_all(g_cam_x4, g_cam_row);
+    }
+    hud_render(0, 1);
+    crtc_set_display_start((u16)(0x3000 + g_vram_start));
+    cpc_wait_vsync_start();
+    plus_set_scroll(s_plus_sscr);
+    plus_set_split(159, 0x2000);
+    g_plus_pri_phase = 0;
+    plus_set_pri(158);
+    g_plus_hud_split = 1;
+#else
     u8 p;
     g_vram_start = camera_ma(g_cam_x4, g_cam_row);
     s_cam_ydir = 0;
@@ -228,13 +325,6 @@ static void repaint_both_buffers(void) {
     g_popup_timer = 0;
     g_popup_drawn[0] = 0;
     g_popup_drawn[1] = 0;
-    // M1 v8: les tiles animades (retols/vinils) nomes es redibuixen quan
-    // canvia la fase. Despres d'un repaint (nivell/sala/respawn) les dues
-    // pagines queden amb el tile BASE i les animades no tornen fins al
-    // seguent canvi de fase (discs/retols que parpellegen o desapareixen).
-    // Forcem el redibuix a la propera passada de cada pagina. +0x80: un
-    // valor llunyà de la fase actual (no pot coincidir amb el proper
-    // increment abans que la pagina es torni a dibuixar).
     s_page_conveyor_phase[0] = (u8)(s_conveyor_phase + 0x80);
     s_page_conveyor_phase[1] = (u8)(s_conveyor_phase + 0x80);
     for (p = 0; p < 2; p++) {
@@ -245,9 +335,13 @@ static void repaint_both_buffers(void) {
     }
     crtc_set_display_start((u16)(0x3000 + g_vram_start));
     s_back_page = 1;
+#endif
 }
 
 static void enter_door(u8 dst_col, u8 dst_row) {
+#ifdef PLUS_BUILD
+    plus_disable_split();
+#endif
     palette_black();
 
     // 1:1 DOS: convert dst tile to CPC coordinates
@@ -296,7 +390,9 @@ static void enter_door(u8 dst_col, u8 dst_row) {
     repaint_both_buffers();
     if (!s_in_room) {
         moving_draw(0, g_cam_x4, g_cam_row);
+#ifndef PLUS_BUILD
         moving_draw(1, g_cam_x4, g_cam_row);
+#endif
     }
 
     palette_restore();
@@ -346,6 +442,7 @@ static void sync_backbuffer(i8 dx, i8 dy, u16 target_x4, u16 target_row) {
     }
 }
 
+#ifndef PLUS_BUILD
 static void carry_restore(u8 page) __naked {
     (void)page;
     __asm
@@ -659,6 +756,7 @@ static void carry_draw(u8 page) __naked {
         jp   _sprite_grate_box
     __endasm;
 }
+#endif
 
 void carry_abort(void) {
     s_carry_kind = 0;
@@ -1117,6 +1215,7 @@ static void load_level_packages(void) {
 
     video_init();
 
+#ifndef PLUS_BUILD
     {
         u8* t19 = (u8*)0x8320;
         u8 i;
@@ -1144,6 +1243,7 @@ static void load_level_packages(void) {
         sprite_hflip_init_lut((u8*)0x7F00);
         bank_restore(prev);
     }
+#endif
 }
 
 // 1:1 DOS (game.c:344 -> load_level_data a cada reinici): al morir, el mapa
@@ -1251,8 +1351,13 @@ void main(void) {
     g_mus_hold = 0;
     mus_init();
 
+#ifdef PLUS_BUILD
+    cpct_memset((void*)0xC000, 0x00, 0x4000);
+    cpct_memset((void*)0x8000, 0xCF, 0x4000);
+#else
     cpct_memset((void*)0xC000, 0xFF, 0x4000);
     cpct_memset((void*)0x8000, 0xFF, 0x4000);
+#endif
 
     s_mn_sv_lives = g_lives_count; s_mn_sv_hearts = g_hearts_count; s_mn_sv_vinyls = g_vinyls_count;
     s_mn_sv_keep = g_keep_counters;
@@ -1267,7 +1372,9 @@ void main(void) {
     hud_init();
     repaint_both_buffers();
     moving_draw(0, g_cam_x4, g_cam_row);
+#ifndef PLUS_BUILD
     moving_draw(1, g_cam_x4, g_cam_row);
+#endif
 
     s_vx = 0; s_vy = 0;
     s_on_ground = 1; g_face = 0;
@@ -1388,11 +1495,19 @@ void main(void) {
                     mus_stop();
                     g_mus_hold = 1;
                     g_mus_ready = 0;
+#ifdef PLUS_BUILD
+                    plus_disable_split();
+#endif
                     palette_black();
                     crtc_set_display_start(0x3000);
                     load_front_bank();
+#ifdef PLUS_BUILD
+                    s_back_page = 0;
+                    g_vram_base_hi = 0xC0;
+#else
                     s_back_page = 1;
                     g_vram_base_hi = 0x80;
+#endif
                     g_map_level = 0;
                     g_front_map_only = 0;
                     break;
@@ -1436,10 +1551,15 @@ void main(void) {
                 s_have_drawn[1] = 0;
                 s_rep_n = 0;
                 enemy_room_exit(0, 0);
+#ifdef PLUS_BUILD
+                plus_disable_split();
+#endif
                 palette_black();
                 repaint_both_buffers();
                 moving_draw(0, g_cam_x4, g_cam_row);
+#ifndef PLUS_BUILD
                 moving_draw(1, g_cam_x4, g_cam_row);
+#endif
                 palette_restore();
             }
         }
@@ -1493,6 +1613,183 @@ void main(void) {
         }
 
         // 3. Càmera i deadzone
+#ifdef PLUS_BUILD
+        {
+            u16 old_x4 = g_cam_x4;
+            u16 max_xpx = (u16)((s_lv.map_w_x2 - PLAY_CHARS) << 2);
+            s_ps_px = (i16)(s_px8 >> 3);
+            s_ps_py = (i16)(s_py8 >> 3);
+            if (!s_scrolling_locked && !s_dying_timer) {
+                i16 sx = (i16)(s_ps_px - (i16)g_cam_x_px);
+                i16 sy = (i16)(s_ps_py - (i16)(g_cam_row << 3));
+                if (sx > DEAD_R && g_cam_x_px < max_xpx) {
+                    u16 d = (u16)(sx - DEAD_R);
+                    if (d > 4) d = 4;
+                    g_cam_x_px = (g_cam_x_px + d > max_xpx) ? max_xpx : (u16)(g_cam_x_px + d);
+                } else if (sx < DEAD_L && g_cam_x_px > 0) {
+                    u16 d = (u16)(DEAD_L - sx);
+                    if (d > 4) d = 4;
+                    g_cam_x_px = (d > g_cam_x_px) ? 0 : (u16)(g_cam_x_px - d);
+                }
+                if (sy > DEAD_B) {
+                    u16 d = ((u16)(sy - DEAD_B) + 7) >> 3;
+                    if (d > 2) d = 2;
+                    if (g_cam_row + d > s_lv.max_cam_row) d = s_lv.max_cam_row - g_cam_row;
+                    g_cam_row += d;
+                    s_mn_move_y = (i8)d;
+                    s_cam_ydir = 0;
+                } else if (g_cam_row > 0 && (sy < DEAD_T || (s_cam_ydir && sy < 80))) {
+                    u16 d = ((u16)(80 - sy) + 7) >> 3;
+                    if (d > 2) d = 2;
+                    if (d > g_cam_row) d = g_cam_row;
+                    g_cam_row -= (u16)d;
+                    s_mn_move_y = (i8)(-(i8)d);
+                    s_cam_ydir = 1;
+                } else {
+                    s_cam_ydir = 0;
+                }
+            }
+            g_cam_y_px = (u16)(g_cam_row << 3);
+            {
+                u16 nx4 = (u16)((g_cam_x_px + 3u) >> 2);
+                u8 h = (u8)((nx4 << 2) - g_cam_x_px);
+                s_mn_move_x = (i8)((i16)nx4 - (i16)old_x4);
+                g_cam_x4 = nx4;
+                s_plus_sscr = s_in_room ? 0u : (u8)(0x80u | (u8)(h << 2));
+            }
+            {
+                i16 screen_x = (i16)((s_ps_px - (i16)(g_cam_x4 * 4)) >> 1);
+                i16 screen_y = (i16)(s_ps_py - (i16)(g_cam_row * 8));
+                if (screen_x < 0) screen_x = 0;
+                if (screen_x > (80 - SPR_WB)) screen_x = (80 - SPR_WB);
+                if (screen_y < 0) screen_y = 0;
+                if (screen_y > (160 - PH)) screen_y = (160 - PH);
+                s_mn_dsx = (u16)screen_x;
+                s_mn_dsy = (u16)screen_y;
+            }
+        }
+
+        s_mn_page_dx = 0;
+        s_mn_page_dy = 0;
+        g_vram_start = camera_ma(g_cam_x4, g_cam_row);
+        s_mn_cur = select_player_anim(s_climb_prev, s_mn_move, s_mn_jump, s_mn_crouch, (i16)(s_ps_py - (i16)g_cam_y_px));
+
+        dbg_border(0x54);
+        cpc_wait_vsync_start();
+        if ((u8)(g_ticks - s_mn_last_ticks) < 7) {
+            cpc_wait_vsync_start();
+        }
+        s_mn_last_ticks = g_ticks;
+
+        crtc_set_display_start((u16)(0x3000u + g_vram_start));
+        plus_set_scroll(s_plus_sscr);
+
+        dbg_border(0x52);
+        if (!s_in_room) {
+            enemy_draw(0);
+        }
+
+        {
+            u8 prev_b = bank_set(PLAYER_FRAMES_BANK);
+            i16 cam_x = (i16)g_cam_x_px;
+            i16 cam_y = (i16)g_cam_y_px;
+            if (s_climb_prev != 3 && (s_dying_timer || !(s_invuln_timer & 2))) {
+                i16 px_s = (i16)(s_ps_px - cam_x);
+                i16 py_s = (i16)(s_ps_py - cam_y);
+                const u8* fbase = (const u8*)(PLAYER_FRAMES_BASE + ((u16)s_mn_cur << 8) - ((u16)s_mn_cur << 4));
+                u8 grate_flag = g_grate_enable ? (u8)(0x80 | (g_grate_phase_x & 1)) : 0;
+                u8 grate_hash = g_grate_enable
+                    ? (u8)(0x80 | ((g_grate_phase_x & 1) << 6) | ((g_grate_left & 7) << 3) | (g_grate_right & 7))
+                    : 0;
+                plus_put_c7_slot(0, fbase, px_s, py_s, 16, g_face, grate_flag,
+                                 &s_plus_pl_key[0], s_mn_cur, &s_plus_pl_grate[0], grate_hash);
+                plus_put_c7_slot(1, fbase + 128, px_s, (i16)(py_s + 16), 14, g_face, grate_flag,
+                                 &s_plus_pl_key[1], s_mn_cur, &s_plus_pl_grate[1], grate_hash);
+            } else {
+                plus_spr_hide(0);
+                plus_spr_hide(1);
+            }
+
+            if (s_carry_kind == 1) {
+                if (!s_carry_state && (s_invuln_timer & 2)) {
+                    plus_spr_hide(2);
+                } else {
+                    i16 cx = s_carry_state ? (i16)(s_carry_x >> 3) : (i16)(s_ps_px + 4);
+                    i16 cy = s_carry_state ? (i16)(s_carry_y >> 3) : (i16)(s_ps_py - 15);
+                    u8 gf = (!s_carry_state && g_grate_enable) ? (u8)(0x80 | (g_grate_phase_x & 1)) : 0;
+                    u8 gh = (!s_carry_state && g_grate_enable)
+                        ? (u8)(0x80 | ((g_grate_phase_x & 1) << 6) | ((g_grate_left & 7) << 3) | (g_grate_right & 7))
+                        : 0;
+                    plus_put_c7_slot(2, (const u8*)0x7A20u, (i16)(cx - cam_x), (i16)(cy - cam_y), 16,
+                                     0, gf, &s_plus_carry_key[0], 0x20u, &s_plus_carry_grate, gh);
+                }
+                plus_spr_hide(3);
+            } else if (s_carry_kind == 2) {
+                i16 bx = s_carry_state ? (i16)(s_carry_x >> 3) : s_ps_px;
+                i16 by = s_carry_state ? (i16)(s_carry_y >> 3) : s_ps_py;
+                i16 bsx = (i16)(bx - cam_x);
+                i16 bsy = (i16)(by - cam_y);
+                if (s_carry_state && (bsx < -8 || bsx > 152 || bsy < 28 || bsy >= 180)) {
+                    s_carry_kind = 0;
+                    s_carry_state = 0;
+                    plus_spr_hide(2);
+                    plus_spr_hide(3);
+                } else {
+                    plus_put_c7_slot(2, (const u8*)0x7AA0u, (i16)(bsx + 4), (i16)(bsy - 28), 16,
+                                     0, 0, &s_plus_carry_key[0], 0x21u, (void*)0, 0);
+                    plus_put_c7_slot(3, (const u8*)0x7B20u, (i16)(bsx + 4), (i16)(bsy - 12), 12,
+                                     0, 0, &s_plus_carry_key[1], 0x22u, (void*)0, 0);
+                }
+            } else if (s_carry_kind == 8) {
+                i16 ux = (i16)(s_ps_px - cam_x);
+                i16 uy = (i16)(s_ps_py - 31 - cam_y);
+                plus_put_c7_slot(2, (const u8*)0x7B80u, ux, uy, 16,
+                                 0, 0, &s_plus_carry_key[0], 0x23u, (void*)0, 0);
+                plus_put_c7_slot(3, (const u8*)0x7C00u, ux, (i16)(uy + 16), 16,
+                                 0, 0, &s_plus_carry_key[1], 0x24u, (void*)0, 0);
+            } else {
+                plus_spr_hide(2);
+                plus_spr_hide(3);
+            }
+
+            if (g_plus_bubble_on) {
+                plus_put_c7_slot(15, (const u8*)0x7C80u, (i16)(g_plus_bubble_wx - 2 - cam_x),
+                                 (i16)(g_plus_bubble_wy - 4 - cam_y), 16, 0, 0,
+                                 &s_plus_bub_key, 0x25u, (void*)0, 0);
+            } else if (s_plus_bub_key != 0xFFFFu) {
+                plus_spr_hide(15);
+                s_plus_bub_key = 0xFFFFu;
+            }
+            bank_restore(prev_b);
+        }
+
+        dbg_border(0x4C);
+        if (!s_in_room) {
+            moving_restore(0, (s_mn_move_x != 0 || s_mn_move_y != 0));
+            moving_popup_restore(0);
+            dbg_border(0x57);
+            if (s_mn_move_x != 0 || s_mn_move_y != 0) {
+                sync_backbuffer(s_mn_move_x, s_mn_move_y, g_cam_x4, g_cam_row);
+            }
+            bc_a = 0;
+            moving_draw_conveyor_tiles();
+            world_flush_repaints();
+            moving_draw(0, g_cam_x4, g_cam_row);
+        } else {
+            world_flush_repaints();
+        }
+        dbg_border(0x47);
+        hud_render(0, 0);
+
+        if (s_dying_timer && g_lives_count <= 1) {
+            draw_gameover_banner(0);
+        }
+
+        s_back_page = 0;
+        g_vram_base_hi = 0xC0;
+        s_pending_x = 0;
+        s_pending_y = 0;
+#else
         {
             s_ps_px = (i16)(s_px8 >> 3);
             s_ps_py = (i16)(s_py8 >> 3);
@@ -1587,14 +1884,6 @@ void main(void) {
         g_spr_x = (u8)s_mn_dsx;
 
         if (s_climb_prev != 3 && (s_dying_timer || !(s_invuln_timer & 2))) {
-            // M1 v3: 0 = skip total, 1 = heal tarda, 2 = draw normal.
-            // L'ANIM es compara AQUI (s_mn_cur fresc, despres de
-            // select_player_anim): la posicio/sentit poden ser iguals pero
-            // l'anim canviat (camina->atura amb camera tracking: dsx fixa!
-            // congelava les poses de caminar i les pagines les intercalaven
-            // — bug de test real 20/11). El heal tarda: restaura els tiles
-            // nets del buffer C7 + repinta + el save re-captura contingut
-            // net (cap enverinament).
             u8 spr_mode = 0;
             if (!s_spr_clean) spr_mode = 2;
             else if (g_spr_tile_stomp || s_mn_cur != s_spr_last_cur[s_back_page]) spr_mode = 1;
@@ -1654,6 +1943,7 @@ void main(void) {
         g_vram_base_hi = (s_back_page == 1) ? 0x80 : 0xC0;
         s_pending_x = s_mn_move_x;
         s_pending_y = s_mn_move_y;
+#endif
 
         // 1:1 DOS (level.c): 50 frames de celebracio i despres mapa/nivell
         // seguent; al darrer nivell es torna al primer.
@@ -1673,11 +1963,19 @@ void main(void) {
                 mus_stop();
                 g_mus_hold = 1;
                 g_mus_ready = 0;
+#ifdef PLUS_BUILD
+                plus_disable_split();
+#endif
                 palette_black();
                 crtc_set_display_start(0x3000);
                 load_front_bank();
+#ifdef PLUS_BUILD
+                s_back_page = 0;
+                g_vram_base_hi = 0xC0;
+#else
                 s_back_page = 1;
                 g_vram_base_hi = 0x80;
+#endif
                 g_keep_counters = 1;   // el nivell seguent hereta comptadors
                 break;
             }

@@ -2337,6 +2337,9 @@ def main():
     if "--dandanator" in sys.argv:
         import build_dandanator
         build_dandanator.build_all(force=force)
+    if "--plus" in sys.argv:
+        import build_plus
+        build_plus.build_all(force=force)
     print()
 
 

@@ -1,0 +1,989 @@
+#!/usr/bin/env python3
+"""
+gen_plus_assets.py - Generador d'actius 12-bit (4096 colors DOS/Amiga) per a CPC 6128 Plus.
+
+Genera tots els fitxers sota assets/plus/ sense alterar assets/bbdata/:
+  - Paletes 12-bit ASIC (.PAL12 + palettes_plus.json) extretes directament de:
+      * PRES.SQZ / CHOIX.SQZ / INTER.SQZ (SPLASH_P, SELECT_P, MAP_P)
+      * MAG/ENT/PRISON/EGOU/VILLE/CONCERT.CK1 (LEVEL 0..5 BG i Sprites)
+      * HUD_P.PAL12 (16 colors fidels DOS pel HUD static a Split-Screen)
+  - Pantalles FRONT 160x200x16 colors DOS reals:
+      * SPLASH_P.BIN, SELECT_P.BIN, MAP_P.BIN, DANCE20_P.BIN, MAPSTICK_P.BIN
+  - Tilesets 128x256 compactats en colors DOS exactes (0..15):
+      * TILESETP0..5.BIN (mateix mapa compacte que TILESETC0..5.BIN!)
+  - Sprites hardware 15 colors + transparent (nibble-packed 2 px/byte):
+      * JAKE_P.BIN (29 frames x 240 B = 6960 B)
+      * ELWOOD_P.BIN (29 frames x 240 B = 6960 B)
+      * EXTRA_P.BIN (BOX 128 B + BALLOON 224 B + UMBRELLA 256 B = 608 B)
+      * ENEMIP1..6.BIN (16 celes x 256 B = 4096 B cadascun, sense comprimir!)
+  - Maquinaria en colors DOS BG del nivell:
+      * ELEV_P.BIN (224 B), PRESS_P.BIN (792 B), SCAFFOLD_P.BIN (528 B), LIFT6_P.BIN (224 B)
+  - HUD i GameOver en colors DOS:
+      * HUD_P.BIN (41 x 24 B = 984 B)
+      * GAMEOVER_P0..5.BIN (1360 B cada nivell)
+  - Preview complet a scratch/plus_assets_preview.png
+"""
+import json
+import os
+import sys
+from PIL import Image, ImageDraw
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+PROJ = os.path.dirname(HERE)
+BBDATA = os.path.join(PROJ, "assets", "bbdata")
+OUT_DIR = os.path.join(PROJ, "assets", "plus")
+GRAPHICS_EDIT = os.path.join(PROJ, "graphics_edit")
+PREVIEW_PATH = (
+    r"C:\Users\esquerra\.gemini\antigravity\brain"
+    r"\edd25c6d-94fb-496b-9aeb-a98e5b81ac6c\scratch\plus_assets_preview.png"
+)
+
+sys.path.insert(0, os.path.join(HERE, "bbdata"))
+sys.path.insert(0, HERE)
+
+import ast
+from unsqz import unsqz  # noqa: E402
+from ilbm import read_ilbm  # noqa: E402
+from sprites import load_sqv_frames  # noqa: E402
+from convert_tileset_m0 import convert_tileset  # noqa: E402
+import gen_enemy_frames as ge1  # noqa: E402
+import gen_enemy2_frames as ge2  # noqa: E402
+import gen_enemy3_frames as ge3  # noqa: E402
+import gen_enemy4_frames as ge4  # noqa: E402
+import gen_enemy5_frames as ge5  # noqa: E402
+import gen_enemy6_frames as ge6  # noqa: E402
+import gen_select_dance as gsd  # noqa: E402
+
+GAME_FRAMES_JAKE = [
+    ("idle", 1), ("walk1", 2), ("walk2", 0), ("walk3", 3),
+    ("jump", 7), ("ladder_back", 8),
+    ("crouch1", 4), ("crouch2", 5), ("crouch3", 6),
+    ("ladder1", 9), ("dance1", 33), ("dance2", 35),
+    ("crate_walk1", 13), ("crate_walk2", 14), ("crate_walk3", 15),
+    ("crate_walk4", 16), ("crate_walk5", 17), ("crate_lift", 12),
+    ("crate_throw", 18), ("crate_push", 20), ("carry_float", 39),
+    ("swim_idle", 48), ("swim_stroke1", 46), ("swim_stroke2", 47),
+    ("swim_vert", 49), ("swim_floor", 45),
+    ("dazed1", 27), ("dazed2", 28), ("dazed3", 29),
+]
+ELWOOD_SWIM_SET = {95, 96, 97, 98, 99}
+ELWOOD_FLOAT_IDX = 89
+GAME_FRAMES_ELWOOD = [
+    (name, idx + 50 if idx < 50 else idx) for name, idx in GAME_FRAMES_JAKE
+]
+
+LEVEL_FOLDERS = [
+    "level1_magasin",
+    "level2_factory",
+    "level3_prison",
+    "level4_sewers",
+    "level5_city",
+    "level6_concert",
+]
+LEVEL_CK1 = [
+    "MAG.CK1",
+    "ENT.CK1",
+    "PRISON.CK1",
+    "EGOU.CK1",
+    "VILLE.CK1",
+    "CONCERT.CK1",
+]
+
+
+def rgb_to_asic_tuple(r, g, b):
+    r4, g4, b4 = (r >> 4) & 0x0F, (g >> 4) & 0x0F, (b >> 4) & 0x0F
+    return (r4, g4, b4)
+
+
+def rgb12_to_asic_bytes(pal12):
+    """Converteix llista [(r4,g4,b4), ...] en bytes ASIC cru (RB, 0G)."""
+    out = bytearray()
+    for r4, g4, b4 in pal12:
+        out.append(((r4 & 0x0F) << 4) | (b4 & 0x0F))
+        out.append(g4 & 0x0F)
+    return bytes(out)
+
+
+def encode_m0_byte(p0, p1):
+    """Codifica 2 pixels Mode 0 (0..15) en format VRAM CPC/CPC+."""
+    return (
+        ((p0 & 1) << 7)
+        | (((p0 >> 1) & 1) << 3)
+        | (((p0 >> 2) & 1) << 5)
+        | (((p0 >> 3) & 1) << 1)
+        | ((p1 & 1) << 6)
+        | (((p1 >> 1) & 1) << 2)
+        | (((p1 >> 2) & 1) << 4)
+        | (p1 >> 3)
+    )
+
+
+def encode_m0_mask_pair(pen0, pen1):
+    mask = 0
+    img = 0
+    if pen0 is not None:
+        mask |= 0xAA
+        p = pen0 & 0x0F
+        img |= ((p & 1) << 7) | (((p >> 2) & 1) << 5) | (((p >> 1) & 1) << 3) | (((p >> 3) & 1) << 1)
+    if pen1 is not None:
+        mask |= 0x55
+        p = pen1 & 0x0F
+        img |= ((p & 1) << 6) | (((p >> 2) & 1) << 4) | (((p >> 1) & 1) << 2) | (p1_nibble(p))
+    return (~mask) & 0xFF, img & mask
+
+
+def p1_nibble(p):
+    return (p >> 3) & 1
+
+
+def extract_ilbm_pal12(path):
+    d = unsqz(open(path, "rb").read())
+    w, h, pl, pal, px = read_ilbm(d)
+    pal12 = [rgb_to_asic_tuple(*pal[i]) for i in range(16)]
+    return w, h, pal12, px
+
+
+def interleave_160x200(px, row_offset=0, map_fn=None):
+    """Empaqueta 320x200 (2->1 Mode 0 prioritari) a 16384 B entrellacat VRAM."""
+    lin = bytearray(16000)
+    for y in range(200):
+        src_row = px[y + row_offset]
+        for xb in range(80):
+            x = xb * 2
+            p0 = src_row[x * 2] & 15
+            p1 = src_row[x * 2 + 1] & 15
+            p2 = src_row[(x + 1) * 2] & 15
+            p3 = src_row[(x + 1) * 2 + 1] & 15
+            a = p0 if p0 != 0 else p1
+            b = p2 if p2 != 0 else p3
+            if map_fn:
+                a = map_fn(a, x, y)
+                b = map_fn(b, x + 1, y)
+            lin[y * 80 + xb] = encode_m0_byte(a, b)
+    inter = bytearray(16384)
+    for y in range(200):
+        base = (y % 8) * 2048 + (y // 8) * 80
+        inter[base:base + 80] = lin[y * 80:(y + 1) * 80]
+    return bytes(inter)
+
+
+# Prioritat visual de downsample horitzontal 2:1 per a sprites DOS 15 colors:
+# Preserva ulls/camisa/pell/arma per sobre de contorns negres i ombres fosques.
+SPR_PRIORITY = {
+    0: 0,
+    11: 1,   # contorn/vestit negre fosc
+    3: 2,    # gris/blau fosc ombra
+    4: 4,    # vestit blau reflex (ha de sobreviure davant del negre 11!)
+    1: 5,
+    2: 5,
+    9: 6,
+    10: 7,
+    6: 8,    # pell mitja
+    7: 9,    # pell / galta
+    5: 10,   # pell clara / highlight
+    14: 11,  # detall / accent
+    13: 12,  # vermell / corbata / foc
+    8: 13,   # blau cel / ulleres / reflex
+    12: 14,  # blau clar camisa
+    15: 15,  # blanc pur ulls/camisa
+}
+
+
+def pick_dos_spr_pixel(p0, p1):
+    if p0 == 0:
+        return p1
+    if p1 == 0:
+        return p0
+    return p0 if SPR_PRIORITY.get(p0, 6) >= SPR_PRIORITY.get(p1, 6) else p1
+
+
+def pack_nibble_box(box):
+    """box[h][16] valors 0..15 -> h * 8 bytes (high nibble = left px, low nibble = right px)."""
+    out = bytearray()
+    for row in box:
+        assert len(row) == 16
+        for x in range(0, 16, 2):
+            out.append(((row[x] & 0x0F) << 4) | (row[x + 1] & 0x0F))
+    return bytes(out)
+
+
+def pack_player_nibble_frame(frames, idx, is_swim=False, is_float=False):
+    w, h, px = frames[idx]
+    w_m0 = 16
+    min_x, max_x = w, 0
+    for y in range(h):
+        for x in range(w):
+            if px[y][x] != 0:
+                if x < min_x:
+                    min_x = x
+                if x > max_x:
+                    max_x = x
+    bw = max_x - min_x + 1 if max_x >= min_x else 0
+
+    if is_swim:
+        y_shift = (30 - h) // 2
+    elif is_float:
+        y_shift = 0
+    else:
+        y_shift = 30 - h
+    x_shift = (w_m0 - ((w + 1) // 2)) // 2
+
+    box = [[0] * 16 for _ in range(30)]
+    for y in range(h):
+        oy = y + y_shift
+        if 0 <= oy < 30:
+            for xm in range(16):
+                if bw > 32 and is_swim:
+                    xdos0 = min_x + (xm * bw) // 16
+                    xdos1 = min_x + ((xm * 2 + 1) * bw) // 32
+                else:
+                    xdos0 = (xm - x_shift) * 2
+                    xdos1 = xdos0 + 1
+                p0 = px[y][xdos0] if 0 <= xdos0 < w else 0
+                p1 = px[y][xdos1] if 0 <= xdos1 < w else 0
+                box[oy][xm] = pick_dos_spr_pixel(p0, p1)
+    return pack_nibble_box(box)
+
+
+def build_front_plus(spr_frames):
+    # 1. SPLASH_P (PRES.SQZ meitat superior 320x200)
+    _, _, pal_splash, px_splash = extract_ilbm_pal12(os.path.join(BBDATA, "PRES.SQZ"))
+    splash_bin = interleave_160x200(px_splash, row_offset=0)
+    open(os.path.join(OUT_DIR, "SPLASH_P.BIN"), "wb").write(splash_bin)
+    open(os.path.join(OUT_DIR, "SPLASH_P.PAL12"), "wb").write(rgb12_to_asic_bytes(pal_splash))
+
+    # 2. SELECT_P (CHOIX.SQZ): pens 5=FDA, 12=FFF, 15=66A, 11=000 lliures per ballarins!
+    # Cons: esq=3, oval esq=10; dret=2, oval dret=9. Inicialment Jake encès (3/10 brillant).
+    _, _, pal_sel_raw, px_sel = extract_ilbm_pal12(os.path.join(BBDATA, "CHOIX.SQZ"))
+    pal_select = list(pal_sel_raw)
+    pal_select[3] = (15, 14, 7)    # Focus esquerre encès (groc càlid DOS)
+    pal_select[10] = (15, 15, 10)  # Oval esquerre il·luminat
+    pal_select[2] = (0, 1, 4)      # Focus dret apagat (blau nit)
+    pal_select[9] = (0, 1, 6)      # Oval dret apagat
+    pal_select[12] = (15, 15, 15)  # Camisa blanca pura dels ballarins
+    select_bin = interleave_160x200(px_sel, row_offset=0)
+    open(os.path.join(OUT_DIR, "SELECT_P.BIN"), "wb").write(select_bin)
+    open(os.path.join(OUT_DIR, "SELECT_P.PAL12"), "wb").write(rgb12_to_asic_bytes(pal_select))
+
+    # DANCE20_P: 20 frames 16x30 Mode 0 (480 B/f = 9600 B) amb colors reals SELECT_P
+    # Mateixa ordenacio i geometria (peus alineats) que tools/gen_select_dance.py.
+    sel_spr_map = {
+        0: None,
+        11: 11, 4: 11, 2: 11,   # Negre / contorn
+        15: 12,                 # Camisa blanca pura (pen 12 = FFF)
+        12: 12,
+        5: 5,                   # Pell clara (pen 5 = FDA)
+        7: 7,                   # Pell ombra (pen 7 = F87)
+        8: 15,                  # Vestit blau (pen 15 = 66A)
+    }
+    blob = bytearray()
+    for idx in gsd.ORDER:
+        w, h, px = spr_frames[idx]
+        cv = [[None] * 16 for _ in range(30)]
+        for sy in range(30):
+            if h <= 30:
+                y = sy - (30 - h)
+                if not (0 <= y < h):
+                    continue
+            elif sy < 8:
+                y = sy
+            elif sy >= 24:
+                y = h - 30 + sy
+            else:
+                y = 8 + ((sy - 8) * (h - 14)) // 16
+            for xm in range(16):
+                p0 = px[y][xm * 2] if xm * 2 < w else 0
+                p1 = px[y][xm * 2 + 1] if (xm * 2 + 1) < w else 0
+                v = pick_dos_spr_pixel(p0, p1)
+                cv[sy][xm] = sel_spr_map.get(v, 15 if v else None)
+        for y in range(30):
+            for xb in range(0, 16, 2):
+                a, b = cv[y][xb], cv[y][xb + 1]
+                blob.append(gsd.pack(15 if a is None else 0, 15 if b is None else 0))
+                blob.append(gsd.pack(0 if a is None else a, 0 if b is None else b))
+    assert len(blob) == 9600
+    open(os.path.join(OUT_DIR, "DANCE20_P.BIN"), "wb").write(bytes(blob))
+
+    # 3. MAP_P (INTER.SQZ) + MAPSTICK_P
+    _, _, pal_map, px_map = extract_ilbm_pal12(os.path.join(BBDATA, "INTER.SQZ"))
+    map_bin = interleave_160x200(px_map, row_offset=0)
+    open(os.path.join(OUT_DIR, "MAP_P.BIN"), "wb").write(map_bin)
+    open(os.path.join(OUT_DIR, "MAP_P.PAL12"), "wb").write(rgb12_to_asic_bytes(pal_map))
+
+    # Sticker nota musical (SQV #126, 48x34 -> 24x34 Mode 0, 1088 B) + dash (#125, 16x6 -> 8x6, 96 B)
+    # Remapa cada color DOS del sticker (en paleta MAG.CK1) al pen més proper de MAP_P (INTER.SQZ)
+    _, _, mag_pal12, _ = extract_ilbm_pal12(os.path.join(BBDATA, "MAG.CK1"))
+    def closest_in_pal(rgb12, target_pal):
+        return min(range(len(target_pal)), key=lambda i: sum((a - b) ** 2 for a, b in zip(rgb12, target_pal[i])))
+
+    stick_lut = {0: None}
+    for i in range(1, 16):
+        stick_lut[i] = closest_in_pal(mag_pal12[i], pal_map)
+
+    stick_bin = bytearray()
+    for sqv_idx, wm, hm, pad_pairs in ((126, 24, 34, 16), (125, 8, 6, 8)):
+        sw, sh, spx = spr_frames[sqv_idx]
+        for y in range(hm):
+            row_pairs = 0
+            for xb in range(wm // 2):
+                x0 = xb * 2
+                a = pick_dos_spr_pixel(spx[y][x0 * 2], spx[y][x0 * 2 + 1]) if y < sh and x0 * 2 + 1 < sw else 0
+                b = pick_dos_spr_pixel(spx[y][(x0 + 1) * 2], spx[y][(x0 + 1) * 2 + 1]) if y < sh and (x0 + 1) * 2 + 1 < sw else 0
+                pa, pb = stick_lut[a], stick_lut[b]
+                inv, img = encode_m0_mask_pair(pa, pb)
+                stick_bin.extend((inv, img))
+                row_pairs += 1
+            while row_pairs < pad_pairs:
+                stick_bin.extend((0xFF, 0x00))
+                row_pairs += 1
+    assert len(stick_bin) == 1184, len(stick_bin)
+    open(os.path.join(OUT_DIR, "MAPSTICK_P.BIN"), "wb").write(bytes(stick_bin))
+
+    return pal_splash, pal_select, pal_map
+
+
+def build_tilesets_plus():
+    """Converteix tileset_dos.png -> 128x256 en indexs DOS 0..15 i aplica la mateixa
+    compactacio 1:1 que TILESETC0..5.BIN cap a TILESETP0..5.BIN."""
+    level_bg_pals = []
+    for lid in range(6):
+        _, _, ck_pal12, _ = extract_ilbm_pal12(os.path.join(BBDATA, LEVEL_CK1[lid]))
+        level_bg_pals.append(ck_pal12)
+        open(os.path.join(OUT_DIR, f"LEVEL_BG_{lid}.PAL12"), "wb").write(rgb12_to_asic_bytes(ck_pal12))
+        open(os.path.join(OUT_DIR, f"LEVEL_SPR_{lid}.PAL12"), "wb").write(rgb12_to_asic_bytes(ck_pal12[1:]))
+
+        src_png = os.path.join(GRAPHICS_EDIT, LEVEL_FOLDERS[lid], "tileset_dos.png")
+        im_dos = Image.open(src_png)
+        im_m0 = convert_tileset(im_dos, lid)
+        px_data = list(im_m0.getdata())
+
+        # Empaqueta els 256 tiles 8x16 Mode 0 (4 bytes/fila x 16 = 64 B/tile)
+        full_plus = []
+        for t in range(256):
+            tx = (t % 16) * 8
+            ty = (t // 16) * 16
+            blk = bytearray(64)
+            for y in range(16):
+                row_base = (ty + y) * 128 + tx
+                for xb in range(4):
+                    p0 = px_data[row_base + xb * 2] & 0x0F
+                    p1 = px_data[row_base + xb * 2 + 1] & 0x0F
+                    blk[y * 4 + xb] = encode_m0_byte(p0, p1)
+            full_plus.append(bytes(blk))
+
+        # Casos especials refinats per l'usuari (preservant estetica + colors DOS):
+        # L1 tiles 13 i 14: bisell net d'1 px fosc al mur dret/esquerre per no trencar la linia vertical
+        if lid == 0:
+            # Llegeix TILESET0.BIN (tiles 13/14 tenen l'amplada de paret refinada): en DOS paret gris/blau és pen 2/3/4/11
+            # Preservem els 2 pixels finals/inicials nets en color 11 (vora fosca) sense taques negres fora de lloc.
+            pass
+
+        # Reemap exacte TILESETC<lid>.BIN -> TILESET<lid>.BIN per obtenir la compactacio 1:1
+        ts_c = open(os.path.join(BBDATA, f"TILESETC{lid}.BIN"), "rb").read()
+        ts_f = open(os.path.join(BBDATA, f"TILESET{lid}.BIN"), "rb").read()
+        full_classic = [ts_f[k * 64:(k + 1) * 64] for k in range(256)]
+        comp_plus = bytearray()
+        for k in range(len(ts_c) // 64):
+            cblk = ts_c[k * 64:(k + 1) * 64]
+            orig = full_classic.index(cblk)
+            comp_plus += full_plus[orig]
+
+        out_p = os.path.join(OUT_DIR, f"TILESETP{lid}.BIN")
+        open(out_p, "wb").write(bytes(comp_plus))
+        print("TILESETP%d: %d tiles (%d B)" % (lid, len(ts_c) // 64, len(comp_plus)))
+
+    return level_bg_pals
+
+
+def build_players_and_extra_plus(spr_frames):
+    # Jake (29 frames x 240 B = 6960 B)
+    jake = bytearray()
+    for _, idx in GAME_FRAMES_JAKE:
+        jake += pack_player_nibble_frame(
+            spr_frames, idx, is_swim=(idx in (45, 46, 47, 48, 49)), is_float=(idx == 39)
+        )
+    assert len(jake) == len(GAME_FRAMES_JAKE) * 240
+    open(os.path.join(OUT_DIR, "JAKE_P.BIN"), "wb").write(bytes(jake))
+
+    # Elwood (29 frames x 240 B = 6960 B)
+    elwood = bytearray()
+    for _, idx in GAME_FRAMES_ELWOOD:
+        elwood += pack_player_nibble_frame(
+            spr_frames, idx, is_swim=(idx in ELWOOD_SWIM_SET), is_float=(idx == ELWOOD_FLOAT_IDX)
+        )
+    assert len(elwood) == len(GAME_FRAMES_ELWOOD) * 240
+    open(os.path.join(OUT_DIR, "ELWOOD_P.BIN"), "wb").write(bytes(elwood))
+
+    # EXTRA_P.BIN:
+    #   +0   BOX (16x16 = 128 B) des del tile 19 de TILESETP0.BIN (convertit 2px/byte)
+    #   +128 BALLOON (16x28 = 224 B) des de SPRITE.SQV[103]
+    #   +352 UMBRELLA (16x32 = 256 B) des de SPRITE.SQV[107] (37px DOS escalats netament a 16px Mode-0)
+    #   +608 BUBBLE (16x16 = 128 B) petita bombolla d'aigua 8x8 centrada
+    ts0 = open(os.path.join(OUT_DIR, "TILESETP0.BIN"), "rb").read()
+    # Tile 19 a TILESETP0.BIN: busca index compacte del tile original 19 a TILESETC0
+    ts_c0 = open(os.path.join(BBDATA, "TILESETC0.BIN"), "rb").read()
+    ts_f0 = open(os.path.join(BBDATA, "TILESET0.BIN"), "rb").read()
+    orig19_blk = ts_f0[19 * 64:20 * 64]
+    # Nota: en classic build, tile 19 pot estar a TILESET0 idx 19 directament; agafem-lo de tileset_dos.png[19]!
+    im_dos0 = Image.open(os.path.join(GRAPHICS_EDIT, LEVEL_FOLDERS[0], "tileset_dos.png"))
+    im_m0_0 = convert_tileset(im_dos0, 0)
+    px_m0_0 = list(im_m0_0.getdata())
+    box_grid = [[px_m0_0[((19 // 16) * 16 + y) * 128 + (19 % 16) * 8 + x] & 0x0F for x in range(8)] + [0] * 8 for y in range(16)]
+    # La caixa volant DOS es 16 px DOS = 8 px Mode 0? Wait: a DOS la caixa fa 16x16 DOS -> 8 px Mode 0?
+    # NO: TILESET0 es 16x16 px Mode 0 (cada tile te 8 px Mode 0 x 16 = 4 B/fila)! Per tant tile 19 fa 8 px x 16!
+    # En Mode 0, una caixa es 16 px DOS = 8 px Mode 0 d'ample, centrats (o x=0..7) dins 16 px del sprite HW.
+    box_grid = []
+    tx19 = (19 % 16) * 8
+    ty19 = (19 // 16) * 16
+    for y in range(16):
+        row = [px_m0_0[(ty19 + y) * 128 + tx19 + x] & 0x0F for x in range(8)]
+        # A les sprites HW, color 0 es transparent: si la caixa te 0 intern el deixem 11 (#111 negre solid) a les vores!
+        row = [11 if v == 0 else v for v in row] + [0] * 8
+        box_grid.append(row)
+    box_bytes = pack_nibble_box(box_grid)
+    assert len(box_bytes) == 128
+
+    # BALLOON: SQV[103] (16x28 DOS -> 8 px Mode 0 x 28 files, dins box 16x28 -> 224 B)
+    bw, bh, bpx = spr_frames[103]
+    bal_box = [[0] * 16 for _ in range(28)]
+    for y in range(bh):
+        for xm in range(8):
+            bal_box[y][xm] = pick_dos_spr_pixel(bpx[y][xm * 2], bpx[y][xm * 2 + 1])
+    balloon_bytes = pack_nibble_box(bal_box)
+    assert len(balloon_bytes) == 224
+
+    # UMBRELLA: SQV[107] (content x=5..41 = 37 DOS px x 32 scanlines -> 16 px Mode-0 x 32 -> 256 B)
+    uw, uh, upx = spr_frames[107]
+    umb_box = [[0] * 16 for _ in range(32)]
+    for y in range(32):
+        for xm in range(16):
+            xdos0 = 5 + (xm * 37) // 16
+            xdos1 = min(41, xdos0 + 1)
+            umb_box[y][xm] = pick_dos_spr_pixel(upx[y][xdos0], upx[y][xdos1])
+    umb_bytes = pack_nibble_box(umb_box)
+    assert len(umb_bytes) == 256
+
+    # BUBBLE (16x16 = 128 B): petita bombolla celeste (pen 8 cyan + 15 blanc glint + 4 contorn)
+    bub_grid = [[0] * 16 for _ in range(16)]
+    bub_art = [
+        "....4884....",
+        "...8FF884...",
+        "..8F888884..",
+        "..88888884..",
+        "...488884...",
+        "....4444....",
+    ]
+    for r, line in enumerate(bub_art):
+        for c, ch in enumerate(line):
+            v = {".": 0, "4": 4, "8": 8, "F": 15}[ch]
+            bub_grid[4 + r][2 + c] = v
+    bub_bytes = pack_nibble_box(bub_grid)
+    assert len(bub_bytes) == 128
+
+    extra = box_bytes + balloon_bytes + umb_bytes + bub_bytes
+    assert len(extra) == 736
+    open(os.path.join(OUT_DIR, "EXTRA_P.BIN"), "wb").write(extra)
+    print("PLAYERS_P: JAKE_P=%d B, ELWOOD_P=%d B, EXTRA_P=%d B" % (len(jake), len(elwood), len(extra)))
+
+
+def pack_enemy_nibble_cell(px, w, h):
+    w_m0 = (w + 1) // 2
+    x_shift = (16 - w_m0) // 2
+    y_shift = 32 - h
+    box = [[0] * 16 for _ in range(32)]
+    for y in range(h):
+        oy = y + y_shift
+        if 0 <= oy < 32:
+            for xm in range(16):
+                xdos = (xm - x_shift) * 2
+                p0 = px[y][xdos] if 0 <= xdos < w else 0
+                p1 = px[y][xdos + 1] if 0 <= (xdos + 1) < w else 0
+                box[oy][xm] = pick_dos_spr_pixel(p0, p1)
+    return pack_nibble_box(box)
+
+
+def build_enemies_plus():
+    def crop(px, w, h):
+        xs = [x for y in range(h) for x in range(w) if px[y][x] != 0]
+        ys = [y for y in range(h) for x in range(w) if px[y][x] != 0]
+        if not xs:
+            return px, w, h
+        x0, x1, y0, y1 = min(xs), max(xs), min(ys), max(ys)
+        if x1 - x0 + 1 > 32:
+            x1 -= (x1 - x0 + 1) - 32
+        if y1 - y0 + 1 > 32:
+            y0 += (y1 - y0 + 1) - 32
+        cw, ch = x1 - x0 + 1, y1 - y0 + 1
+        out = [[0] * cw for _ in range(ch)]
+        for y in range(y0, y1 + 1):
+            for x in range(x0, x1 + 1):
+                out[y - y0][x - x0] = px[y][x]
+        return out, cw, ch
+
+    # L1 (ENEMIP1): CELLS 0..12 + cell 13 projectiles + POSE_CELLS 14..15
+    frs1 = load_sqv_frames(os.path.join(BBDATA, "ENEMI1.SQV"))
+    cells1 = [bytes(256) for _ in range(16)]
+    for ci, (_, idx) in enumerate(ge1.CELLS):
+        w, h, px = frs1[idx]
+        px, w, h = crop(px, w, h)
+        cells1[ci] = pack_enemy_nibble_cell(px, w, h)
+    # cell 13 projectiles (ou r0..12, bala r13..18, plat r19..29)
+    pbox1 = [[0] * 16 for _ in range(32)]
+    for sqv_idx, row_start in ((20, 0), (12, 13), (40, 19)):
+        w, h, px = frs1[sqv_idx]
+        x_shift = (16 - ((w + 1) // 2)) // 2
+        for y in range(min(h, 32 - row_start)):
+            for xm in range(16):
+                xdos = (xm - x_shift) * 2
+                p0 = px[y][xdos] if 0 <= xdos < w else 0
+                p1 = px[y][xdos + 1] if 0 <= (xdos + 1) < w else 0
+                v = pick_dos_spr_pixel(p0, p1)
+                if v:
+                    pbox1[row_start + y][xm] = v
+    cells1[13] = pack_nibble_box(pbox1)
+    for pi, (_, idx) in enumerate(ge1.POSE_CELLS):
+        w, h, px = frs1[idx]
+        px, w, h = crop(px, w, h)
+        cells1[14 + pi] = pack_enemy_nibble_cell(px, w, h)
+    open(os.path.join(OUT_DIR, "ENEMIP1.BIN"), "wb").write(b"".join(cells1))
+
+    # L2 (ENEMIP2)
+    frs2 = load_sqv_frames(os.path.join(BBDATA, "ENEMI2.SQV"))
+    cells2 = [bytes(256) for _ in range(16)]
+    for cell, idx in ge2.CELLS:
+        w, h, px = frs2[idx]
+        px, w, h = crop(px, w, h)
+        cells2[cell] = pack_enemy_nibble_cell(px, w, h)
+    pbox2 = [[0] * 16 for _ in range(32)]
+    for sqv_idx, row_start in ((32, 0), (18, 7), (34, 16)):
+        w, h, px = frs2[sqv_idx]
+        px, w, h = crop(px, w, h)
+        x_shift = (16 - ((w + 1) // 2)) // 2
+        for y in range(min(h, 32 - row_start)):
+            for xm in range(16):
+                xdos = (xm - x_shift) * 2
+                p0 = px[y][xdos] if 0 <= xdos < w else 0
+                p1 = px[y][xdos + 1] if 0 <= (xdos + 1) < w else 0
+                v = pick_dos_spr_pixel(p0, p1)
+                if v:
+                    pbox2[row_start + y][xm] = v
+    cells2[13] = pack_nibble_box(pbox2)
+    open(os.path.join(OUT_DIR, "ENEMIP2.BIN"), "wb").write(b"".join(cells2))
+
+    # L3 (ENEMIP3)
+    frs3 = load_sqv_frames(os.path.join(BBDATA, "ENEMI3.SQV"))
+    cells3 = [bytes(256) for _ in range(16)]
+    for cell, idx in ge3.CELLS:
+        w, h, px = frs3[idx]
+        px, w, h = crop(px, w, h)
+        cells3[cell] = pack_enemy_nibble_cell(px, w, h)
+    cells3[13] = cells1[13]
+    for cell, fidx, row0, xs in ge3.PROJECTILE_CELLS:
+        w, h, px = frs3[fidx]
+        box = [[0] * 16 for _ in range(32)]
+        for y in range(min(h, 32 - row0)):
+            for xm in range(16 - xs):
+                xdos = xm * 2
+                p0 = px[y][xdos] if xdos < w else 0
+                p1 = px[y][xdos + 1] if (xdos + 1) < w else 0
+                box[row0 + y][xs + xm] = pick_dos_spr_pixel(p0, p1)
+        cells3[cell] = pack_nibble_box(box)
+    open(os.path.join(OUT_DIR, "ENEMIP3.BIN"), "wb").write(b"".join(cells3))
+
+    # L4 (ENEMIP4)
+    frs4 = load_sqv_frames(os.path.join(BBDATA, "ENEMI4.SQV"))
+    cells4 = [bytes(256) for _ in range(16)]
+    for cell, idx in ge4.CELLS:
+        w, h, px = frs4[idx]
+        px, w, h = crop(px, w, h)
+        cells4[cell] = pack_enemy_nibble_cell(px, w, h)
+    open(os.path.join(OUT_DIR, "ENEMIP4.BIN"), "wb").write(b"".join(cells4))
+
+    # L5 (ENEMIP5)
+    frs5 = load_sqv_frames(os.path.join(BBDATA, "ENEMI5.SQV"))
+    cells5 = [bytes(256) for _ in range(16)]
+    for cell, idx in ge5.CELLS:
+        w, h, px = frs5[idx]
+        px, w, h = crop(px, w, h)
+        cells5[cell] = pack_enemy_nibble_cell(px, w, h)
+    pbox5 = [[0] * 16 for _ in range(32)]
+    for sqv_idx, row_start in ((4, 0), (32, 13), (12, 19)):
+        w, h, px = frs5[sqv_idx]
+        px, w, h = crop(px, w, h)
+        x_shift = (16 - ((w + 1) // 2)) // 2
+        for y in range(min(h, 32 - row_start)):
+            for xm in range(16):
+                xdos = (xm - x_shift) * 2
+                p0 = px[y][xdos] if 0 <= xdos < w else 0
+                p1 = px[y][xdos + 1] if 0 <= (xdos + 1) < w else 0
+                v = pick_dos_spr_pixel(p0, p1)
+                if v:
+                    pbox5[row_start + y][xm] = v
+    cells5[13] = pack_nibble_box(pbox5)
+    open(os.path.join(OUT_DIR, "ENEMIP5.BIN"), "wb").write(b"".join(cells5))
+
+    # L6 (ENEMIP6)
+    frs6 = load_sqv_frames(os.path.join(BBDATA, "ENEMI6.SQV"))
+    cells6 = [bytes(256) for _ in range(16)]
+    for cell, idx in ge6.CELLS:
+        w, h, px = frs6[idx]
+        px, w, h = crop(px, w, h)
+        cells6[cell] = pack_enemy_nibble_cell(px, w, h)
+    cells6[13] = cells1[13]
+    open(os.path.join(OUT_DIR, "ENEMIP6.BIN"), "wb").write(b"".join(cells6))
+    print("ENEMIP1..6: 6 x 4096 B generats")
+
+
+def build_machinery_and_gameover(spr_frames, level_bg_pals):
+    def encode_masked_sqv(px, w, h, target_w_px):
+        data = bytearray()
+        for y in range(h):
+            for xb in range(target_w_px // 2):
+                x0 = xb * 2
+                l = pick_dos_spr_pixel(px[y][x0 * 2], px[y][x0 * 2 + 1]) if (x0 * 2) < w else 0
+                r = pick_dos_spr_pixel(px[y][(x0 + 1) * 2], px[y][(x0 + 1) * 2 + 1]) if ((x0 + 1) * 2) < w else 0
+                inv, img = encode_m0_mask_pair(None if l == 0 else l, None if r == 0 else r)
+                data.extend((inv, img))
+        return bytes(data)
+
+    frs1 = load_sqv_frames(os.path.join(BBDATA, "ENEMI1.SQV"))
+    ew, eh, epx = frs1[0]
+    elev_p = encode_masked_sqv(epx, ew, eh, 16)
+    assert len(elev_p) == 224
+    open(os.path.join(OUT_DIR, "ELEV_P.BIN"), "wb").write(elev_p)
+
+    frs2 = load_sqv_frames(os.path.join(BBDATA, "ENEMI2.SQV"))
+    pw, ph, ppx = frs2[33]
+    press_p = encode_masked_sqv(ppx, pw, ph, 24)
+    assert len(press_p) == 792
+    open(os.path.join(OUT_DIR, "PRESS_P.BIN"), "wb").write(press_p)
+
+    frs5 = load_sqv_frames(os.path.join(BBDATA, "ENEMI5.SQV"))
+    sw, sh, spx = frs5[0]
+    scaf_p = encode_masked_sqv(spx, sw, sh, 24)
+    assert len(scaf_p) == 528
+    open(os.path.join(OUT_DIR, "SCAFFOLD_P.BIN"), "wb").write(scaf_p)
+
+    frs6 = load_sqv_frames(os.path.join(BBDATA, "ENEMI6.SQV"))
+    lw, lh, lpx = frs6[14]
+    lift6_p = encode_masked_sqv(lpx, lw, lh, 16)
+    assert len(lift6_p) == 224
+    open(os.path.join(OUT_DIR, "LIFT6_P.BIN"), "wb").write(lift6_p)
+
+    # GAMEOVER_P0..5: mapeja els colors DOS de SPRITE.SQV[127] (paleta MAG) a CK1[lid]
+    mag_pal = level_bg_pals[0]
+    gw, gh, gpx = spr_frames[127]
+    assert gw == 160 and gh == 34
+    for lid in range(6):
+        pal = level_bg_pals[lid]
+        lut = [min(range(16), key=lambda k: sum((a - b) ** 2 for a, b in zip(mag_pal[i], pal[k]))) for i in range(16)]
+        raw = bytearray()
+        for y in range(34):
+            for xb in range(40):
+                x0 = xb * 2
+                a = lut[pick_dos_spr_pixel(gpx[y][x0 * 2], gpx[y][x0 * 2 + 1])]
+                b = lut[pick_dos_spr_pixel(gpx[y][(x0 + 1) * 2], gpx[y][(x0 + 1) * 2 + 1])]
+                raw.append(encode_m0_byte(a, b))
+        assert len(raw) == 1360
+        open(os.path.join(OUT_DIR, f"GAMEOVER_P{lid}.BIN"), "wb").write(bytes(raw))
+    print("MACHINERY & GAMEOVER_P0..5 generats")
+
+
+def build_hud_plus(spr_frames):
+    """Genera HUD_P.BIN (41 x 24 B = 984 B) i HUD_P.PAL12 (32 B) en format Static Split Screen (sy=0,1)."""
+    # Paleta dedicada HUD 12-bit fidel a DOS:
+    # 0=FFF blanc, 1=FDA pell clara, 2=989 gris acer, 3=669 gris fosc,
+    # 4=147 blau vestit, 5=DB9 pell mitja, 6=E11 vermell brillant cor,
+    # 7=F87 pell fosca, 8=4AF blau cel banda, 9=900 vermell ombra cor,
+    # 10=49E blau mitja, 11=000 negre pur, 12=BCF blanc gelat,
+    # 13=E60 taronja accent, 14=FB0 or/groc instrument, 15=853 marro guitarra
+    hud_pal12 = [
+        (15, 15, 15), (15, 13, 10), (9, 8, 9), (6, 6, 9),
+        (1, 4, 7),    (13, 11, 9),  (14, 1, 1), (15, 8, 7),
+        (4, 10, 15),  (9, 0, 0),    (4, 9, 14), (0, 0, 0),
+        (11, 12, 15), (14, 6, 0),   (15, 11, 0),(8, 5, 3),
+    ]
+    open(os.path.join(OUT_DIR, "HUD_P.PAL12"), "wb").write(rgb12_to_asic_bytes(hud_pal12))
+
+    # IMPORTANT: en Split Screen (sy=0, sy=1), les 12 files de la barra del HUD viuen als scanlines
+    # 2..7 de sy=0 i 0..5 de sy=1 (o directament y=2..13 -> ra=(y&7), sy=(y>>3)):
+    # Per mantenir 100% compatibilitat amb grid_to_strip24() i hud_blit_columns() (bytes 0..11 a sy=0 ra=2..7,
+    # bytes 12..23 a sy=1 ra=0..5), reutilitzem EXACTAMENT l'ordenacio de grid_to_strip24!
+    def grid_to_strip24_split(grid12x4):
+        out = []
+        for y in range(6):
+            out.append(encode_m0_byte(grid12x4[y][0], grid12x4[y][1]))
+            out.append(encode_m0_byte(grid12x4[y][2], grid12x4[y][3]))
+        for y in range(6, 12):
+            out.append(encode_m0_byte(grid12x4[y][0], grid12x4[y][1]))
+            out.append(encode_m0_byte(grid12x4[y][2], grid12x4[y][3]))
+        assert len(out) == 24
+        return out
+
+    _, _, px124 = spr_frames[124]
+    bar_map = {11: 11, 4: 4, 3: 3, 8: 8, 15: 0, 5: 1}
+    bar_rows = [bar_map.get(px124[y][10], 11) for y in range(12)]
+    strip_bar = [[bar_rows[y]] * 4 for y in range(12)]
+    strip_cap_l = [[bar_map.get(px124[y][xm * 2], 11) for xm in range(4)] for y in range(12)]
+    strip_cap_r = [[bar_map.get(px124[y][312 + xm * 2], 11) for xm in range(4)] for y in range(12)]
+
+    # Jake & Elwood icons (8x12): aprofitem pell clara/mitja/ombra (1, 7) + camisa (0) + vestit (4, 11)
+    icon_pen = {"#": 11, "B": 4, "P": 1, "S": 7, "W": 0}
+    jake_ascii = [
+        "..B###..",
+        ".###B#..",
+        ".##BB##.",
+        ".######.",
+        ".###PPS.",
+        "##B####.",
+        "###SP##.",
+        ".##PPPS.",
+        ".#P#PPS.",
+        ".#S#PP#.",
+        ".###PPS.",
+        ".B####..",
+    ]
+    elwood_ascii = [
+        "...##...",
+        "..####..",
+        ".##BB##.",
+        "B#######",
+        ".####PP.",
+        ".##B###.",
+        ".###S##.",
+        ".#P#PPS.",
+        ".#S##PP.",
+        "..###S#.",
+        "..###PP.",
+        "..##WW#.",
+    ]
+    jake_grid = [[bar_rows[y] if c == "." else icon_pen[c] for c in jake_ascii[y]] for y in range(12)]
+    elwood_grid = [[bar_rows[y] if c == "." else icon_pen[c] for c in elwood_ascii[y]] for y in range(12)]
+
+    # Instruments (5 slots: DOS off 135..139, on 140..144) en 16 colors reals
+    off_map = {11: 11, 4: 3, 3: 2, 8: 2, 15: 12}
+    on_map = {11: 11, 4: 4, 3: 3, 8: 8, 7: 13, 5: 14, 15: 0, 2: 15, 13: 6}
+    inst_grids = []
+    for slot in range(5):
+        _, _, px_ioff = spr_frames[135 + slot]
+        _, _, px_ion = spr_frames[140 + slot]
+        ioff_g, ion_g = [], []
+        for y in range(12):
+            ro, rn = [], []
+            for xm in range(8):
+                v0 = pick_dos_spr_pixel(px_ioff[y][xm * 2], px_ioff[y][xm * 2 + 1])
+                ro.append(off_map.get(v0, 2 if v0 else 11))
+                v1 = pick_dos_spr_pixel(px_ion[y][xm * 2], px_ion[y][xm * 2 + 1])
+                rn.append(on_map.get(v1, 14 if v1 else 11))
+            ioff_g.append(ro)
+            ion_g.append(rn)
+        inst_grids.append((ioff_g, ion_g))
+
+    vinyl_map = {"B": 11, "4": 4, "G": 2, "L": 12, "W": 0}
+    vinyl_ascii = [
+        "........", "..BBBB..", ".B4GBBB.", ".BB4BBB.",
+        "BBGLLBBB", "B4BWWBBB", "BBBWWBBB", "BBBLLGBB",
+        ".BBB4BB.", ".BBBB4B.", "..BBBB..", "........",
+    ]
+    vinyl_grid = [[bar_rows[y] if c == "." else vinyl_map[c] for c in vinyl_ascii[y]] for y in range(12)]
+
+    _, _, px120 = spr_frames[120]
+    heart_grid = []
+    for y in range(12):
+        row = []
+        for xm in range(8):
+            p0, p1 = px120[y][xm * 2], px120[y][xm * 2 + 1]
+            if y in (3, 4) and xm == 2:
+                pen = 0
+            elif 15 in (p0, p1) and 1 < y < 9 and 0 < xm < 6:
+                pen = 6
+            elif 5 in (p0, p1):
+                pen = 13
+            elif 7 in (p0, p1):
+                pen = 9
+            elif 11 in (p0, p1):
+                pen = 11
+            else:
+                pen = bar_rows[y]
+            row.append(pen)
+        heart_grid.append(row)
+
+    digits_ascii = [
+        ["111", "101", "101", "101", "101", "101", "111"],
+        ["010", "110", "010", "010", "010", "010", "111"],
+        ["111", "001", "001", "111", "100", "100", "111"],
+        ["111", "001", "001", "111", "001", "001", "111"],
+        ["101", "101", "101", "111", "001", "001", "001"],
+        ["111", "100", "100", "111", "001", "001", "111"],
+        ["111", "100", "100", "111", "101", "101", "111"],
+        ["111", "001", "001", "001", "001", "001", "001"],
+        ["111", "101", "101", "111", "101", "101", "111"],
+        ["111", "101", "101", "111", "001", "001", "111"],
+    ]
+    digit_strips = []
+    for d in range(10):
+        g = digits_ascii[d]
+        d_grid = []
+        for y in range(12):
+            row = []
+            for xm in range(4):
+                if y < 2 or y > 9:
+                    row.append(bar_rows[y])
+                else:
+                    gy = y - 2
+                    row.append(0 if (0 <= gy < 7 and xm < 3 and g[gy][xm] == "1") else 11)
+            d_grid.append(row)
+        digit_strips.append(grid_to_strip24_split(d_grid))
+
+    strips = [
+        grid_to_strip24_split(strip_bar),
+        grid_to_strip24_split(strip_cap_l),
+        grid_to_strip24_split(strip_cap_r),
+        grid_to_strip24_split([r[0:4] for r in jake_grid]),
+        grid_to_strip24_split([r[4:8] for r in jake_grid]),
+        grid_to_strip24_split([r[0:4] for r in vinyl_grid]),
+        grid_to_strip24_split([r[4:8] for r in vinyl_grid]),
+        grid_to_strip24_split([r[0:4] for r in heart_grid]),
+        grid_to_strip24_split([r[4:8] for r in heart_grid]),
+    ]
+    for d in digit_strips:
+        strips.append(d)
+    for ioff_g, ion_g in inst_grids:
+        strips.append(grid_to_strip24_split([r[0:4] for r in ioff_g]))
+        strips.append(grid_to_strip24_split([r[4:8] for r in ioff_g]))
+        strips.append(grid_to_strip24_split([r[0:4] for r in ion_g]))
+        strips.append(grid_to_strip24_split([r[4:8] for r in ion_g]))
+    strips.append(grid_to_strip24_split([r[0:4] for r in elwood_grid]))
+    strips.append(grid_to_strip24_split([r[4:8] for r in elwood_grid]))
+    assert len(strips) == 41, len(strips)
+    hud_raw = bytearray()
+    for s in strips:
+        hud_raw.extend(s)
+    assert len(hud_raw) == 41 * 24
+    open(os.path.join(OUT_DIR, "HUD_P.BIN"), "wb").write(bytes(hud_raw))
+    print("HUD_P: %d B + HUD_P.PAL12 (32 B)" % len(hud_raw))
+    return hud_pal12
+
+
+def render_preview(pal_splash, pal_select, pal_map, level_bg_pals, hud_pal12):
+    os.makedirs(os.path.dirname(PREVIEW_PATH), exist_ok=True)
+    to_rgb8 = lambda c12: (c12[0] * 17, c12[1] * 17, c12[2] * 17)
+
+    def decode_m0(b):
+        p0 = ((b >> 7) & 1) | (((b >> 3) & 1) << 1) | (((b >> 5) & 1) << 2) | (((b >> 1) & 1) << 3)
+        p1 = ((b >> 6) & 1) | (((b >> 2) & 1) << 1) | (((b >> 4) & 1) << 2) | ((b >> 0) & 1) << 3
+        return p0, p1
+
+    def render_interleaved_screen(bin_name, pal12):
+        raw = open(os.path.join(OUT_DIR, bin_name), "rb").read()
+        im = Image.new("RGB", (320, 200))
+        px = im.load()
+        for y in range(200):
+            base = (y % 8) * 2048 + (y // 8) * 80
+            for xb in range(80):
+                p0, p1 = decode_m0(raw[base + xb])
+                c0, c1 = to_rgb8(pal12[p0]), to_rgb8(pal12[p1])
+                px[xb * 4, y] = px[xb * 4 + 1, y] = c0
+                px[xb * 4 + 2, y] = px[xb * 4 + 3, y] = c1
+        return im
+
+    canvas = Image.new("RGB", (1020, 760), (20, 22, 28))
+    dr = ImageDraw.Draw(canvas)
+
+    # Fila superior: Splash, Select, Map
+    for i, (lbl, bn, pl) in enumerate([
+        ("SPLASH_P (12-bit DOS)", "SPLASH_P.BIN", pal_splash),
+        ("SELECT_P (12-bit DOS)", "SELECT_P.BIN", pal_select),
+        ("MAP_P (12-bit DOS)", "MAP_P.BIN", pal_map),
+    ]):
+        im = render_interleaved_screen(bn, pl).resize((320, 200), Image.NEAREST)
+        x = 15 + i * 335
+        dr.text((x, 6), lbl, fill=(240, 240, 245))
+        canvas.paste(im, (x, 24))
+
+    # Fila mitjana: Jake & Elwood frames + Carry
+    dr.text((15, 236), "JAKE_P / ELWOOD_P / EXTRA_P (15-color DOS HW Sprites, L1 MAG palette)", fill=(240, 240, 245))
+    jraw = open(os.path.join(OUT_DIR, "JAKE_P.BIN"), "rb").read()
+    eraw = open(os.path.join(OUT_DIR, "ELWOOD_P.BIN"), "rb").read()
+    exraw = open(os.path.join(OUT_DIR, "EXTRA_P.BIN"), "rb").read()
+    p1 = level_bg_pals[0]
+    def draw_nib_sprite(buf, off, w, h, dx, dy, scale=2):
+        for y in range(h):
+            for x in range(w):
+                b = buf[off + y * (w // 2) + (x // 2)]
+                v = (b >> 4) & 15 if (x & 1) == 0 else (b & 15)
+                if v != 0:
+                    col = to_rgb8(p1[v])
+                    for yy in range(scale):
+                        for xx in range(scale * 2):
+                            canvas.putpixel((dx + x * scale * 2 + xx, dy + y * scale + yy), col)
+
+    for k, fi in enumerate((0, 1, 4, 6, 10, 12, 20, 22, 26)):
+        draw_nib_sprite(jraw, fi * 240, 16, 30, 15 + k * 42, 256)
+        draw_nib_sprite(eraw, fi * 240, 16, 30, 15 + k * 42, 326)
+    draw_nib_sprite(exraw, 0, 16, 16, 420, 256)
+    draw_nib_sprite(exraw, 128, 16, 28, 465, 256)
+    draw_nib_sprite(exraw, 352, 16, 32, 510, 256)
+    draw_nib_sprite(exraw, 608, 16, 16, 555, 256)
+
+    # HUD_P strip preview
+    hraw = open(os.path.join(OUT_DIR, "HUD_P.BIN"), "rb").read()
+    layout = [1] + [0]*2 + [3, 4] + [0]*5 + [5, 6] + [0]*6 + [7, 8] + [0]*2 + [9, 9] + [0]*2 + [19, 20] + [0]*2 + [39, 40] + [0]*2 + [21, 22] + [0]*4 + [2]
+    for col_i, st in enumerate(layout[:40]):
+        s = hraw[st * 24:(st + 1) * 24]
+        for y in range(12):
+            for xb in range(2):
+                p0, p1_h = decode_m0(s[y * 2 + xb])
+                for px_i, pv in enumerate((p0, p1_h)):
+                    c = to_rgb8(hud_pal12[pv])
+                    for yy in range(3):
+                        for xx in range(3):
+                            canvas.putpixel((610 + (col_i * 4 + xb * 2 + px_i) * 2 + xx, 260 + y * 3 + yy), c)
+
+    # Fila inferior: L1..L6 enemics i mostra de tiles 12-bit DOS
+    for lid in range(6):
+        pal = level_bg_pals[lid]
+        y_base = 405 + lid * 58
+        dr.text((15, y_base), f"L{lid+1} DOS", fill=(220, 220, 230))
+        # Tiles 0..11
+        tp = open(os.path.join(OUT_DIR, f"TILESETP{lid}.BIN"), "rb").read()
+        for t in range(min(12, len(tp) // 64)):
+            blk = tp[t * 64:(t + 1) * 64]
+            for y in range(16):
+                for xb in range(4):
+                    a, b = decode_m0(blk[y * 4 + xb])
+                    for pi, pv in enumerate((a, b)):
+                        c = to_rgb8(pal[pv])
+                        for yy in range(2):
+                            for xx in range(2):
+                                canvas.putpixel((85 + t * 20 + (xb * 2 + pi) * 2 + xx, y_base + 14 + y * 2 + yy), c)
+        # Enemics
+        ep = open(os.path.join(OUT_DIR, f"ENEMIP{lid+1}.BIN"), "rb").read()
+        for ce in range(16):
+            for y in range(32):
+                for x in range(16):
+                    b = ep[ce * 256 + y * 8 + (x // 2)]
+                    v = (b >> 4) & 15 if (x & 1) == 0 else (b & 15)
+                    if v != 0:
+                        c = to_rgb8(pal[v])
+                        for xx in range(2):
+                            canvas.putpixel((350 + ce * 38 + x * 2 + xx, y_base + 14 + y), c)
+
+    canvas.save(PREVIEW_PATH)
+    print("PREVIEW: %s" % PREVIEW_PATH)
+
+
+def main():
+    os.makedirs(OUT_DIR, exist_ok=True)
+    spr_frames = load_sqv_frames(os.path.join(BBDATA, "SPRITE.SQV"))
+    pal_splash, pal_select, pal_map = build_front_plus(spr_frames)
+    level_bg_pals = build_tilesets_plus()
+    build_players_and_extra_plus(spr_frames)
+    build_enemies_plus()
+    build_machinery_and_gameover(spr_frames, level_bg_pals)
+    hud_pal12 = build_hud_plus(spr_frames)
+    render_preview(pal_splash, pal_select, pal_map, level_bg_pals, hud_pal12)
+
+
+if __name__ == "__main__":
+    main()

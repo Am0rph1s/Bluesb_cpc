@@ -24,6 +24,10 @@
 #include "moving.h"
 #include "enemy.h"
 #include "level_params.h"
+#ifdef PLUS_BUILD
+#include "plus_asic.h"
+extern u16 g_cam_x_px, g_cam_y_px;
+#endif
 
 #define ENEMY_VX 24 // 3 px/frame @SUB8 (DOS 40>>3=5 DOSpx/f @30fps = 150 px/s; 3*2*25 = 150)
 #define ENEMY_SUB 8
@@ -76,9 +80,13 @@ typedef struct {
 // omple l'spawn a runtime.
 Enemy s_enemies[ENEMY_N];
 Projectile s_proj;
+#ifdef PLUS_BUILD
+static u16 s_plus_en_key[11];
+#else
 // 8 bytes Mode 0 per fila x 7 files = 56 B per pagina. La bola de L3 fa
 // 16 px d'amplada, pero en Mode 0 segueix sent exactament 8 bytes per fila.
 static u8 s_proj_bg[2][56];
+#endif
 
 // M1 v6: 1 si un enemic trepitja la caixa 16x30 del Jake. L'omple en2_update
 // (que ja recorre els enemics actius) amb la posicio de pantalla del frame
@@ -88,6 +96,7 @@ static u8 s_proj_bg[2][56];
 // amb ~0,05 ms en lloc de recórrer 26 enemics al frame quiet.
 u8 g_en_overlap;
 
+#ifndef PLUS_BUILD
 // Pool de fons a BANC C6 0x7A00 (6x256 = 1536 B, 0x7A00..0x7FFF).
 #define BG_BASE ((u16)0x7A00)
 #define BG_SLOT(s) (BG_BASE + (((u16)((u8)(s))) << 8))
@@ -95,6 +104,7 @@ static i8 s_bg_owner[BG_SLOTS];
 static u16 s_slot_dst[BG_SLOTS];
 static u8 s_slot_span[BG_SLOTS];
 static u8 s_slot_rows[BG_SLOTS];
+#endif
 
 // (10/30/26 P3) Els sprites girats JA NO fan servir un buffer de flip
 // dedicat: la cela girada es desa a la MATEIXA cache ZX0 amb la clau
@@ -132,23 +142,12 @@ extern void zx0_decompress(const void* src, void* dst);
 #define SHOOT_CYCLE_FRAMES 28   // cicle complet 1:1 DOS (31 bucles DOS @30fps = ~28 frames @25Hz)
 #define AIM_FRAMES         24   // wind-up de tret 1:1 DOS (12 frames = ~0,48 s fins l'alliberament)
 #define ENEMY_CELL_TABLE   ((const u8*)0x4000)
-// M1 v7: 6 slots (0x4C00..0x57FF). Un shooter sol ja usa 4 claus
-// (2 walk + aim + projectil); amb un altre enemic visible son 5-6 i la
-// cache de 4 no donava cap hit (6 fallades/cicle, amb gir de 512 B).
-// La taula de restore del nivell s'ha mogut a C1 per alliberar 0x4C00..0x5000.
+#ifndef PLUS_BUILD
 #define ENEMY_CACHE_BASE   ((u8*)0x4C00)
 #define ENEMY_CACHE_SLOTS  6
-// Modul 6 sense `%` (car): inc + cp 6 + jr nz + xor a, com a sentencia
-// (evita la doble avaluacio del ternari, que feia créixer 64 B el C6).
 #define EN2_NEXT(v) do { (v)++; if ((v) == ENEMY_CACHE_SLOTS) (v) = 0; } while (0)
 static u8 s_cache_who[ENEMY_CACHE_SLOTS];
 static u8 s_cache_next;
-// Retorna la cela 'cell', girada horitzontalment si flip != 0. Les celes
-// girades es cachegen igual que les normals (clau = cell | 0x80), aixi que
-// nomes es descomprimeixen i giren un cop; els frames seguents les troben
-// a la cache. Si cal girar i no tenim la versio oposada, es descomprimeix
-// la cela font a un slot lliure de la cache (t) i es gira directament
-// cap al slot de desti s. El slot t queda registrat amb cell (sense flip).
 static const u8* en2_cell(u8 cell, u8 flip) {
     u8 s, key, opp;
     if (cell >= ENEMY_CELLS) cell = 0;
@@ -164,7 +163,6 @@ static const u8* en2_cell(u8 cell, u8 flip) {
     s_cache_next = s;
     EN2_NEXT(s_cache_next);
     if (opp != 0xFF) {
-        // L'orientacio oposada ja es a la cache: nomes cal girar-la.
         en2_flip_cell(ENEMY_CACHE_BASE + ((u16)opp << 9),
                       ENEMY_CACHE_BASE + ((u16)s << 9));
     } else if (flip) {
@@ -188,18 +186,13 @@ static const u8* en2_cell(u8 cell, u8 flip) {
 found:
     return ENEMY_CACHE_BASE + ((u16)s << 9);
 }
+#endif
 
-// Taula d'spawn (20 slots L1). VALORS = FORMULA OFICIAL
-// (docs/DOS_CPC_COORDINATES.md / AGENTS.md regla 4):
-//   cpc_x = dos_x / 2 - 8   (vora esquerra; dos_x es el CENTRE a DOS)
-//   cpc_y = dos_y - 32      (top; dos_y es la base dels peus a DOS)
-// Generada amb `py -3 tools/dos_coord_converter.py --level 0`; el camp
-// "slot DOS" del comentario es l'index de staticres.c del qual surt.
-// Aterratge validat amb `py -3 tools/sim_enemies.py` (MAP0/TRIG0 reals).
-// 3 iaies, 5 policies, 2 peixos, 3 ocells, 2 grangers, 1 cambrera, 4 rockers.
-// M1 v7: 0x4B14 (abans 0x4B20) per deixar 0x4C00..0x57FF als 6 slots.
-// Els blocs mes grans (VILLE) acaben a 0x4B11; el spawn 0x4B14..0x4BFD.
+#ifdef PLUS_BUILD
+#define s_spawn ((const Spawn*)0x5000)
+#else
 #define s_spawn ((const Spawn*)0x4B14)
+#endif
 
 
 
@@ -223,10 +216,12 @@ void en2_init(void) {
     u8 i;
     Enemy* e = s_enemies;
     const Spawn* sp = s_spawn;
+#ifndef PLUS_BUILD
     // M1: en2_init_lut() eliminat (la LUT de flip ja no existeix: el gir
     // es calcula al moment amb la mateixa formula — veure enemy_table.s).
     for (i = 0; i < ENEMY_CACHE_SLOTS; i++) s_cache_who[i] = 0xFF;
     s_cache_next = 0;
+#endif
     g_enemy_decomp_cnt = 0;
     for (i = 0; i < ENEMY_N; i++, e++, sp++) {
         e->x = sp->x;
@@ -570,6 +565,96 @@ void en2_update(void) {
     }
 }
 
+#ifdef PLUS_BUILD
+void en2_restore(void) {
+}
+
+static void en2_plus_slot_update(u8 slot, const u8* src, u8 cell, u8 flip, i16 sx, i16 sy, u8 max_rows) {
+    if (sy >= 160 || (i16)(sy + max_rows) <= 0 || sx <= -16 || sx >= 160) {
+        plus_spr_hide(slot);
+        return;
+    }
+    u8 skip = (sy < 0) ? (u8)(-sy) : 0;
+    i16 y_draw = (sy < 0) ? 0 : sy;
+    u8 clip = max_rows - skip;
+    if ((i16)(y_draw + clip) > 160) clip = (u8)(160 - y_draw);
+    if (clip == 0) {
+        plus_spr_hide(slot);
+        return;
+    }
+    u16 key = ((u16)(cell & 0x3Fu) << 9) | ((u16)flip << 8) | ((u16)(skip & 0x0Fu) << 4) | (u16)((clip - 1) & 0x0Fu);
+    u8 cache_idx = (u8)(slot - 4);
+    if (s_plus_en_key[cache_idx] != key) {
+        s_plus_en_key[cache_idx] = key;
+        g_plus_spr_slot = slot;
+        g_plus_spr_flip = flip;
+        g_plus_spr_clip = clip;
+        g_plus_spr_grate = 0;
+        plus_spr_upload(src + ((u16)skip << 3));
+    }
+    g_plus_spr_x = (i16)((sx << 2) + PLUS_SPR_X_OFF);
+    g_plus_spr_y = (i16)(y_draw + PLUS_SPR_Y_OFF);
+    g_plus_spr_mag = PLUS_SPR_MAG_M0;
+    plus_spr_apply(slot);
+}
+
+void en2_draw(void) {
+    u8 i, n, idx, used = 0;
+    Enemy* e;
+    const Spawn* sp;
+    i16 cam_x = (i16)g_cam_x_px;
+    i16 cam_y = (i16)g_cam_y_px;
+    g_en_view_x = (i16)(g_cam_x4 << 2);
+    g_en_view_y = (i16)(g_cam_row << 3);
+
+    n = en2_build_visible();
+    for (i = 0; i < n && used < 5; i++) {
+        idx = s_en_visible[i];
+        e = &s_enemies[idx];
+        sp = &s_spawn[idx];
+        i16 sy = (i16)((e->y8 >> 3) - cam_y);
+        i16 sx = (i16)(e->x - cam_x);
+        if (sy >= 160 || sy <= -32 || sx <= -16 || sx >= 160) continue;
+
+        u8 cell = sp->base_cell;
+        if (sp->kind == 31) {
+            if (e->shoot_timer) cell = sp->aim_cell;
+            else if (!e->dead) cell += (u8)((e->tick >> 2) & 1);
+        } else if (e->shoot_timer > (SHOOT_CYCLE_FRAMES - AIM_FRAMES)) {
+            if (sp->kind == 4 || sp->kind == 26) cell = sp->aim_cell;
+            else if (sp->kind == 17 || sp->kind == 21 || sp->kind == 23) cell = sp->throw_cell;
+        } else if (!e->dead && (sp->vx || sp->kind == 22) && !e->shoot_timer && cell != sp->aim_cell) {
+            cell += (u8)((e->tick >> 2) & 1);
+        }
+        if (cell >= ENEMY_CELLS) cell = 0;
+        {
+            u8 flip = (u8)(e->dir < 0);
+            const u8* base = (const u8*)(0x4000u + ((u16)cell << 8));
+            u8 s_top = (u8)(4 + (used << 1));
+            en2_plus_slot_update(s_top, base, (u8)(cell << 1), flip, sx, sy, 16);
+            en2_plus_slot_update((u8)(s_top + 1), base + 128, (u8)((cell << 1) + 1), flip, sx, (i16)(sy + 16), 16);
+            used++;
+        }
+    }
+    for (; used < 5; used++) {
+        u8 s_top = (u8)(4 + (used << 1));
+        plus_spr_hide(s_top);
+        plus_spr_hide((u8)(s_top + 1));
+    }
+
+    if (s_proj.kind) {
+        u8 flip = (u8)(s_proj.vx < 0);
+        u8 adj = (flip && (u8)s_proj.dir == 8) ? (u8)(8 - s_proj.src_off) : s_proj.src_off;
+        i16 psx = (i16)(s_proj.x - cam_x - adj);
+        i16 psy = (i16)((s_proj.y8 >> 3) - cam_y);
+        u8 pcell = s_proj.cell;
+        const u8* psrc = (const u8*)(0x4000u + ((u16)pcell << 8) + ((u16)s_proj.row_offset << 3));
+        en2_plus_slot_update(14, psrc, pcell, flip, psx, psy, s_proj.ht);
+    } else {
+        plus_spr_hide(14);
+    }
+}
+#else
 // Reserva slot de fons per (enemic, pagina): existent o lliure; -1 si ple.
 static i8 en2_slot(i8 idx, u8 page) {
     u8 k;
@@ -718,6 +803,7 @@ void en2_draw(void) {
     if (s_proj.kind && !s_proj.drawn_row_count[page])
         en2_draw_projectile(page);
 }
+#endif
 
 // Parametres propis del hit-check: no poden clavar bc_* perque
 // en2_check_crate_hit necessita bc_c (cvx) després de la crida.
@@ -779,7 +865,14 @@ void en2_room_exit(void) {
     u8 i;
     Enemy* e = s_enemies;
 
+#ifdef PLUS_BUILD
+    for (i = 0; i < 11; i++) {
+        s_plus_en_key[i] = 0xFFFFu;
+        plus_spr_hide((u8)(4 + i));
+    }
+#else
     for (i = 0; i < BG_SLOTS; i++) s_bg_owner[i] = -1;
+#endif
     for (i = 0; i < ENEMY_N; i++, e++) {
         e->slot[0] = -1;
         e->slot[1] = -1;

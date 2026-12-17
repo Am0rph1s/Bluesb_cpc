@@ -15,6 +15,9 @@
 #include "sprite.h"
 #include "level_pkg.h"
 #include "level_params.h"
+#ifdef PLUS_BUILD
+#include "plus_asic.h"
+#endif
 
 #define MAP_PTR  ((const u8*)0x4000)
 #define MAP_MUT  ((u8*)0x4000)
@@ -154,6 +157,9 @@ void moving_bank_respawn(void) {
 
     g_popup_timer = 0;
     g_popup_drawn[0] = g_popup_drawn[1] = 0;
+#ifdef PLUS_BUILD
+    g_plus_bubble_on = 0;
+#endif
 #if LEVEL_ID == 3
     s_pipe_ud = 0;
     s_pipe_lr = 0;
@@ -1304,6 +1310,9 @@ void moving_bank_conveyor(void) {
 #endif
 
 #if LEVEL_POPUP_COUNT > 0 || LEVEL_HAS_WATER
+#ifdef PLUS_BUILD
+    g_plus_bubble_on = 0;
+#endif
     if (g_popup_timer && page <= 1) {
 #if LEVEL_HAS_WATER
         if (s_popup_idx == LEVEL_POPUP_COUNT &&
@@ -1311,6 +1320,14 @@ void moving_bank_conveyor(void) {
             g_popup_timer = 0;
             return;
         }
+#ifdef PLUS_BUILD
+        if (s_popup_idx == LEVEL_POPUP_COUNT) {
+            g_plus_bubble_wx = s_popup_wx;
+            g_plus_bubble_wy = s_popup_wy;
+            g_plus_bubble_on = 1;
+            return;
+        }
+#endif
 #endif
         u16 rx = (u16)(s_popup_wx - (g_cam_x4 << 2));
         u16 ry = (u16)(s_popup_wy - (g_cam_row << 3));

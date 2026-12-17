@@ -17,6 +17,10 @@
 #include "cpctelera.h"
 #include "moving.h"
 #include "level_params.h"
+#ifdef PLUS_BUILD
+#include "plus_asic.h"
+#include "plus_hud_pal.h"
+#endif
 
 #define PLAY_CHARS 40
 
@@ -49,6 +53,7 @@ static u16 hud_sig(void) {
          | ((u16)(g_has_instrument & 0x07) << 13);
 }
 
+#ifndef PLUS_BUILD
 // Crida la copia del HUD al banc C6 (slot 6, dispatcher _bc_b=0xA5).
 // DE = arg empaquetat (base de la pagina font | offset en paraules).
 static void hud_copy_call(u16 arg) __naked {
@@ -65,6 +70,7 @@ static void hud_copy_call(u16 arg) __naked {
         ret
     __endasm;
 }
+#endif
 
 static void hud_set_vinyl_digits(u8 val) {
     u8 tens = 9;
@@ -79,6 +85,14 @@ static void hud_set_vinyl_digits(u8 val) {
 static void hud_blit_columns(void) __naked {
     __asm
         push ix
+#ifdef PLUS_BUILD
+        ; Split-Screen CPC Plus: HUD sempre fix a 0x8000 (SSA = 0x2000),
+        ; fila 0 a 0x8000 i fila 1 a 0x8050 sense g_vram_start ni wrap.
+        ld   hl, #0x8000
+        ld   (_s_cur_off20), hl
+        ld   hl, #0x8050
+        ld   (_s_cur_off21), hl
+#else
         ; --- 1. Calcular offsets de video per a sy=20 i sy=21 ---
         ld   hl, (_g_vram_start)
         ld   de, #800
@@ -96,6 +110,7 @@ static void hud_blit_columns(void) __naked {
         add  hl, de
         res  3, h
         ld   (_s_cur_off21), hl
+#endif
 
         ; --- 2. Bucle de les 40 columnes ---
         ld   ix, #_s_hud_layout
@@ -206,15 +221,26 @@ void hud_init_b(void) {
     s_hud_layout[39] = 2;
     s_hud_sig[0] = s_hud_sig[1] = 0xFFFF;
     s_hud_vram_start[0] = s_hud_vram_start[1] = 0xFFFF;
+#ifdef PLUS_BUILD
+    plus_set_hud_pal(s_plus_hud_pal12);
+#endif
 }
 
 void hud_render_b(void) {
     u8 page = (u8)bc_a;
     u8 force = (u8)bc_b;
-    u8 other = (u8)(page ^ 1);
     u16 sig = hud_sig();
     u8 i;
     u8* p;
+#ifdef PLUS_BUILD
+    (void)page;
+    if (!force && s_hud_sig[0] == sig) {
+        return;
+    }
+    s_hud_sig[0] = sig;
+    s_base_hi = 0x80;
+#else
+    u8 other = (u8)(page ^ 1);
     if (!force &&
         s_hud_vram_start[page] == g_vram_start &&
         s_hud_sig[page] == sig) {
@@ -231,6 +257,7 @@ void hud_render_b(void) {
                       (u16) (s_hud_vram_start[other] & 0x03FFu));
         return;
     }
+#endif
 
     // Vides 1 digit (DOS 1:1: mostra lifes_count - 1 -> 2, 1, 0 abans de Game Over).
     {

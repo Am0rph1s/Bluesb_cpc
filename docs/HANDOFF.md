@@ -1,6 +1,6 @@
 # Guia d'Arquitectura i Estat del Projecte — Blues Brothers CPC
 
-> **Document de referència unificat** · **Branca**: `fix-c1-l3-unlock` · **Actualitzat**: 27/11/2026
+> **Guia de manteniment** · 16/12/2026 · `fix-c1-l3-unlock` · [Referència tècnica final](FINAL.md)
 > **Repo**: https://github.com/Am0rph1s/Bluesb_cpc
 > **Target**: Amstrad CPC 6128 (128 KB), Z80 @ 4 MHz, Mode 0 (160×200, 16 colors), SDCC 4.5.0 + sdasz80, build Python 3, disc únic DSK de 180 KB.
 > Per al detall cronològic de sessions anteriors, consulta [`docs/CHANGELOG.md`](CHANGELOG.md).
@@ -11,33 +11,19 @@
 
 Port 1:1 del clàssic de Titus Software per a CPC 6128. El joc inclou **6 nivells**, selector de personatge/mapa, introducció, final i banda sonora AKG, tot en un **sol disc de 180 KB**.
 
-### Xifres clau (build actual)
+### Prellançament · `74f590c`
 
-| Concepte | Valor |
-|---|---|
-| Disc | **174 / 180 blocs de 1 KB** ocupats (6 KB lliures) |
-| Resident `_CODE` | **13.880 B** (`0x0100..0x3738`), **200 B** de marge |
-| Resident `_DATA` | **1.323 B** (`0x3800..0x3D2B`) |
-| Canari / pila | canari a `0x3D80`; **622 B** de pila; watermark L1 **75-83 B** |
-| Banc C6 | codi **8.191 B** (`0x5A00..0x79FF`), dades **511 B** (`0x5800..0x59FE`); 1 B abans del pool |
-| L1 quiet | **23,4 fps** (42,7 ms/frame) |
-| L1 caminant | **14,6 fps** (68,48 ms/frame), abans 13,3 fps |
-| Build incremental | ~7 s amb caché SHA-256 + accelerador ZX0 natiu; rebuild complet més llarg |
+L’autor ha completat el joc. A L4 la selecció d’enemics és deliberada i les proves de joc han confirmat el comportament del nivell. La [referència final](FINAL.md) recull els sis nivells, les adreces crítiques i els resultats de la prova de regressió a L1.
 
-### Estat per nivells
-
-| Nivell | Nom DOS | Estat | Notes |
-|---|---|---|---|
-| **L1** | `magasin` | **Completat i estable** | Ascensors, cintes, peixeres, ocells, caixes/globus/paraigües, sales, clipping de reixa. |
-| **L2** | `ent` | **En validació fina** | Premses hidràuliques, àcid, trampolins, aigua/dessaignament, rampes `op32..39`, gel, xemeneia, enemics/projectils. |
-| **L3** | `prison` | **Integrat i jugable** | `L3WORLD.PAK` + `L3C1.PAK`, reixes `type 6`, palanques, trampilles, forats d'1 tile ajupit, bazuka `op3`. Projectil del presidiari i instrument de sala corregits. Pendents movers `type 5`/`23`. |
-| **L4** | `egou` | **Primera passada / auditoria 27/11** | Art editat reimportat amb la paleta L4 (16 colors únics); animació dels discos `b4=83` desactivada (111 spans). Natació `tt==11/12`, 16 celes, rates/aranya/peixos. Selecció estratègica de 26 enemics. Blockers diagnoticats: canonades `op4..13` i tractament d'aigua/rampes `tt13..15`. |
-| **L5** | `ville` | **Integrat** | `L5WORLD.PAK` + `L5C1.PAK`, bastides, paleta Mode 0 ajustada. |
-| **L6** | `concert` | **Integrat** | 2 ascensors d'escenari, spans de focus, endgame `trigger_func_op40`. |
+| Recurs | Ocupació | Marge |
+|---|---|---|
+| Disc | 175 blocs de fitxers i 2 de directori | 3 KiB |
+| Codi resident | 13.872 B | 208 B fins a les dades |
+| Codi C6 de L1 | 8.061 B | 131 B fins als fons |
 
 ---
 
-## 2. Rendiment actual
+## 2. Rendiment i mesures històriques
 
 ### 2.1 Mesures controlades (26/11/2026, CPCSyntaxError + ZEsarUX)
 
@@ -58,13 +44,13 @@ A/B controlat de 122 frames (`cam_x4=0..76`): checkpoint **13,739 fps** → guar
 
 Hit-check d'enemics en ASM (C6): **660/660** casos sintètics i direcció de caixa `cvx±` correcta. A/B repetit **13,750 → 14,553 fps** (72,73 → 68,71 ms).
 
-### 2.2 Sostre acceptat
+### 2.2 Cadència de presentació
 
 * **25 fps** (40 ms): quiet / 0-1 enemics sense scroll.
 * **16,7 fps** (60 ms): 1-2 enemics + scroll (cicle de treball 39/43/46 ms).
 * **12,5 fps** (80 ms): clústers de ~5 enemics.
 
-**25 fps en moviment amb enemics + scroll no són assolibles** amb el doble buffer actual: caldria baixar el frame de 60 a 40 ms (~20 ms) i els blits Mode 0 són al límit del Z80 (59 T/byte). L'única via seria Mode 1 (4 colors, meitat de bytes), un compromís visual. La single-buffer amb sync nova no arriba (F1: 73-83 ms de treball total).
+Amb uns **45 ms de treball** durant l’scroll es perd el segon VBL. El fotograma es presenta als 60 ms. Per mantenir 25 fps cal estalviar uns 5 ms més un marge per a les variacions de càrrega.
 
 ### 2.3 Mètode de mesura
 
@@ -78,12 +64,12 @@ Hit-check d'enemics en ASM (C6): **660/660** casos sintètics i direcció de cai
 
 1. **Fidelitat 1:1 a DOS (prohibit inventar mecàniques)**: tota física, col·lisió, IA, animació i regla de nivell s'ha de contrastar amb [`tools/blues_dos/bb/`](../tools/blues_dos/bb/) (`level.c`, `objects.c`, `tiles.c`, `game.c`, `staticres.c`) i [`tools/blues_dos/ja/`](../tools/blues_dos/ja/).
 2. **Coordenades DOS → CPC**: `cpc_x = (dos_x - w_dos/2)/2 = dos_x/2 - w_cpc/2`, `cpc_y = dos_y - h_dos`. Mai ajustar a ull. Veure [`docs/DOS_CPC_COORDINATES.md`](DOS_CPC_COORDINATES.md) i `tools/dos_coord_converter.py`.
-3. **Pressupost resident**: `_CODE` fins `0x3738`, `_DATA` a `0x3800`, canari a `0x3D80`, pila fins `SP=0x3FFE`. Tota lògica específica de nivell o no trivial ha d'anar als bancs superiors (`C1`, `C5`, `C6`), **mai** inflar el resident de `main.c`.
+3. **Pressupost resident**: `_CODE` fins `0x372F`, `_DATA` a `0x3800`, canari a `0x3D80`, pila fins `SP=0x3FFE`. La lògica específica de nivell ha d'anar als bancs superiors (`C1`, `C5`, `C6`), **mai** inflar el resident de `main.c`.
 4. **Commutació de bancs (`0x7F00`)**: per cridar codi bancat que escriu a VRAM s'utilitza **`0xC0`**, mai `0xC1` (tapa la pantalla). **`0xC2` i `0xC3` prohibits** (`0xC2` penja; `0xC3` reinicia). El codi bancat no pot commutar bancs directament: fer servir `bc_a..bc_r` i els dispatchers de `engine/enemy_table.s`.
 5. **MUSBANK, LVLCHS i FDC (crític)**:
    * `MUSBANK.BIN` (`C1:0x4000..0x4C00`) allotja `player_akg.bin` (`_akg_init=0x4009`, `_akg_play=0x40CE`, `_akg_stop=0x40BC`). **Mai** escriure-hi taules ni ampliar-ne els blocs AMSDOS reservats.
-   * `LVLCHS` (**862 B**) resideix a `C1:0x5D00` i es copia a `C1:0x7C00..0x7F5E` en carregar el primer nivell. Pool: `WORLD` 56 B (28 sectors), `ENEMI` 40 B (20 sectors), `C1` 32 B per nivell.
-   * La còpia mestra de `FDC.BIN` viu a `C1:0x7800..0x7BFF`; la zona `0x7C00..0x7FFF` és l'única lliure permanent de RAM 1.
+   * `LVLCHS` (**862 B**) resideix a `C1:0x5D00` i es copia a `C1:0x7C00..0x7F5D` en carregar el primer nivell. Pool: `WORLD` 56 B (28 sectors), `ENEMI` 40 B (20 sectors), `C1` 32 B per nivell.
+   * La còpia mestra de `FDC.BIN` viu a `C1:0x7800..0x7BFF`. Cal preservar tant aquesta còpia com la taula de sectors durant totes les transicions.
 6. **Límit `.PAK`**: màxim **28 sectors AMSDOS** = 14.336 B en disc (14.208 B de payload). El FDC llegeix a l'scratch `0x8320..0xBBFF` (14.560 B); passar-se desborda l'scratch.
 
 ---
@@ -95,22 +81,23 @@ Hit-check d'enemics en ASM (C6): **660/660** casos sintètics i direcció de cai
 | Rang | Contingut |
 |---|---|
 | `0x0038..` | Vector ISR IM1 (300 Hz; música a 50 Hz) |
-| `0x0100..0x3738` | `_CODE` resident: **13.880 B** |
-| `0x3739..0x37FF` | Marge de codi: **200 B** |
-| `0x3800..0x3D2B` | `_DATA` resident: **1.323 B** |
-| `0x3D80..0x3D8F` | Canari de pila (`0x55AA` ×8) |
-| `0x3D90..0x3FFE` | Pila Z80: **622 B**; watermark L1 **75-83 B** |
+| `0x0100..0x372F` | Codi resident (`_CODE`), **13.872 B** |
+| `0x3730..0x37FF` | Marge de codi de **208 B** |
+| `0x3800..0x3D16` | Dades residents (`_DATA`), **1.303 B** |
+| `0x3D17..0x3D1E` | `_INITIALIZED` i `_INITIALIZER`, 4 B cadascun |
+| `0x3D80..0x3D8F` | Canari de pila de 8 paraules `0xAA55` |
+| `0x3D90` fins a `SP=0x3FFE` | **622 B** de pila |
 
-Adreces de depuració actuals (resoldre sempre del mapa): `_g_ticks=0x380C`, `_g_vram_base_hi=0x3829`, `_g_vram_start=0x382A`, `_g_lives_count=0x3BDF`, `_s_conveyor_phase=0x3BC1`, `_s_px8=0x3BE9`, `_s_py8=0x3BEB`, `_s_dying_timer=0x3C10`, `_s_lv=0x3C44`.
+Resol les adreces de depuració a `obj/bluesb.map` després de cada compilació. Per validar l’entrada a L1 calen `_s_lv`, `_s_px8` i `_s_py8`.
 
 ### 4.2 Bancs commutats a `0x4000..0x7FFF`
 
 | Banc | Layout actual | Funció |
 |---|---|---|
-| **C0 / C1 (MUSBANK)** | AKG `0x4000..0x4C00`; HUD codi `0x4C01..0x4F6A` (873 B), dades `0x4FCB..0x4FFF` (53 B); cançó `0x5000`; tires HUD `0x5658` (L1, varia per nivell); `LVLCHS=0x5D00`; codi de nivell (L1 `0x5FE8`, L2 `0x63A8`, L5 `0x63F0`, L6 `0x6B58`); paràmetres `0x7680`; FDC `0x7800..0x7BFF`; còpia LVLCHS `0x7C00..0x7F5E` | Música, HUD, game over, portes, codi de nivell i carrega FDC. |
-| **C4** | Frontend `0x4000..0x493C` (2.364 B), dades `0x49A0..0x49AF`; després, tileset del nivell descomprimit a `0x4000` | Introducció/selecció/mapa i tileset actiu. |
-| **C5** | Mapa + sales + TRIG + codi. L1: codi `0x6C70..0x7F43` (4.819 B), dades `0x7F48..0x7F8B`, taula de salts `0x7FE8` | Física/triggers de nivell, conveyor, ascensors, excepcions. |
-| **C6** | Blocs ZX0 `0x4040`; `s_spawn=0x4B14` (234 B); cache **6×512 B** a `0x4C00..0x57FF`; dades `0x5800..0x59FE` (511 B); codi `0x5A00..0x79FF` (8.191 B); pool de fons `0x7A00..0x7FFF` (6×256 B) | Enemics, projectils, broadphase, hit-box ASM, flip inline, còpia del HUD. |
+| **C0 / C1** | AKG des de `0x4000`, HUD des de `0x4C01`, cançó i contingut variable des de `0x5000`, paràmetres a `0x7680`, FDC a `0x7800`, LVLCHS a `0x7C00` | Música, HUD, codi i càrrega |
+| **C4** | FRONT i després tileset des de `0x4000` | Menús i gràfics del nivell |
+| **C5** | Mapa, sales, TRIG, codi i taula de salts a `0x7FE8` | Plataformes i interaccions |
+| **C6** | Memòria cau a `0x4C00..0x57FF`, dades a `0x5800..0x59FE`, codi L1 a `0x5A00..0x797C`, fons a `0x7A00..0x7FFF` | Enemics, projectils, col·lisions i còpia del HUD |
 | **C7** | Frames de Jake/Elwood i objectes; restore del jugador a `0x7E80` (128 B) | Sprites del jugador, caixa/globus/paraigües, ascensors, LUT de flip. |
 
 ### 4.3 Doble buffer VRAM
@@ -142,7 +129,7 @@ Adreces de depuració actuals (resoldre sempre del mapa): `_g_ticks=0x380C`, `_g
 
 ## 6. Disc i carrega
 
-El DSK conté **23 fitxers** i ocupa **174 de 180 blocs de 1 KB**:
+El DSK conté **24 fitxers** i ocupa **177 de 180 blocs** comptant el directori.
 
 * `BLUESB.BIN`, `GAME.BIN`, `FDC.BIN`, `FRONT.BIN`.
 * `FSPLASH.ZX0`, `MUSBANK.BIN`, `FSELECT.ZX0`, `FMAP.ZX0`.
@@ -185,6 +172,8 @@ py -3 tools/pack_level.py 3 --outdir obj/lvl3
 
 ### Flux de QA amb CPCSyntaxError
 
+Executa `py -3 tools/smoke_cpcse.py` per comprovar el mapa i l’entrada a L1. Consulta el [protocol de regressió](QA_CPCSE.md).
+
 Per validar la fidelitat 1:1 sense compilar per cada error, es segueix el flux
 de [`docs/QA_CPCSE.md`](QA_CPCSE.md): l'usuari juga, l'assistent reprodueïx i
 captura evidència amb `py -3 tools/qa_capture.py <ID>`, i els canvis s'agrupen
@@ -212,14 +201,10 @@ Veure [`graphics_edit/README.md`](../graphics_edit/README.md) i [`docs/AUDITORIA
 
 ## 9. Pendents i límits coneguts
 
-1. **L4**: implementar/reproduir canonades `op4..13` i corregir aigua/rampes `tt13..15`; després QA de natació, peixos, portes i sales.
-2. **L3**: movers `type 5`/`23` (`op4/op11` = ascensors).
-3. **M1 v9 (repintat edge-only)**: no és al codi actual; seria la següent millora grossa de rendiment.
-4. **Disc**: només queden ~6 KB lliures; qualsevol ampliació ha de compensar-se amb compressió o reorganització.
-5. **Cache C6**: 6 slots; amb més de 6 celes simultànies hi ha thrash i es torna a descomprimir/girar.
-6. **Mode 0**: el límit és el blit (59 T/byte). Per a 25 fps amb enemics + scroll caldria Mode 1 o una arquitectura diferent.
-7. **C6 sense marge**: el codi acaba a `0x79FF` i el pool comença a `0x7A00`; qualsevol ampliacació requereix optimització o reallotjament.
-7. **Documents històrics**: `ESTAT_L3_C1_C3.md`, `HANDOFF_SESSIO_42.md`, `BOOT_FAILURE_2026-10.md`, etc. són arxiu; la font de veritat és aquest document, `tools/build.py`, `obj/*.map` i el codi font.
+* El disc té **3 KiB lliures**. Queden **208 B** de codi resident i **131 B** de codi a C6 abans dels fons.
+* L4 s’ha provat repetidament. S’han omès alguns enemics per respectar el límit de 26 entrades.
+* La memòria cau de C6 admet sis cel·les. Si se’n necessiten més, augmenten les descompressions.
+* Després de canviar el carregador, cal repetir també les transicions fins a L6 i el retorn al menú. La prova automàtica de L1 només cobreix l’arrencada, el mapa i el primer moviment.
 
 ---
 

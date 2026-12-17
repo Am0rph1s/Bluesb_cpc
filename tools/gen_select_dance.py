@@ -44,15 +44,22 @@ def pack(a, b):
 def convert(w, h, px):
     """Un sprite SQV -> 480 B (inv,img). Retorna bytes + canvas de pens (debug)."""
     cv = [[None] * W for _ in range(H)]
-    yoff = H - h  # >0: pad dalt; <0: retalla dalt (peus sempre a fila 29)
-    for y in range(H):
-        sy = y + yoff
-        if 0 <= sy < H:
-            for x in range(0, w, 2):
-                v = px[y][x] & 15
-                if v not in VMAP:
-                    raise SystemExit('color VGA %d no mapejat' % v)
-                cv[sy][x // 2] = VMAP[v]
+    for sy in range(H):
+        if h <= H:
+            y = sy - (H - h)
+            if not (0 <= y < h):
+                continue
+        elif sy < 8:
+            y = sy
+        elif sy >= 24:
+            y = h - H + sy
+        else:
+            y = 8 + ((sy - 8) * (h - 14)) // 16
+        for x in range(0, w, 2):
+            v = px[y][x] & 15
+            if v not in VMAP:
+                raise SystemExit('color VGA %d no mapejat' % v)
+            cv[sy][x // 2] = VMAP[v]
     out = bytearray()
     for y in range(H):
         for xb in range(0, W, 2):
@@ -88,9 +95,13 @@ def main():
     out_path = os.path.join(PROJ, 'assets', 'bbdata', 'DANCE20.BIN')
     open(out_path, 'wb').write(bytes(blob))
     prev = prev.resize((10 * 20 * 3, 2 * 40 * 3), Image.NEAREST)
-    prev.save(os.path.join('/Users', 'esquerra', 'AppData', 'Local', 'Temp',
-                           'opencode', 'sel20cpc.png'))
-    print('DANCE20.BIN: 20 frames (%d B) + preview sel20cpc.png' % len(blob))
+    tmp_dir = os.path.join('/Users', 'esquerra', 'AppData', 'Local', 'Temp', 'opencode')
+    os.makedirs(tmp_dir, exist_ok=True)
+    prev.save(os.path.join(tmp_dir, 'sel20cpc.png'))
+    scratch_prev = r'C:\Users\esquerra\.gemini\antigravity\brain\edd25c6d-94fb-496b-9aeb-a98e5b81ac6c\scratch\sel20cpc_fixed.png'
+    os.makedirs(os.path.dirname(scratch_prev), exist_ok=True)
+    prev.save(scratch_prev)
+    print('DANCE20.BIN: 20 frames (%d B) + preview sel20cpc_fixed.png' % len(blob))
 
 
 if __name__ == '__main__':

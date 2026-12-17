@@ -1,7 +1,6 @@
 # LEVEL_PACKAGE — format del paquet de nivell (Fase 1.1)
 
-> Estat: **ESBORRANY per aprovar** (2026-10-20). No s'ha d'implementar res
-> d'aquí fins que l'usuari aprovi el document (CHECKPOINT F1).
+> **Proposta històrica del 20/10/2026.** El [format implementat](FINAL.md#paquets-de-nivell) i la disposició actual de la memòria es documenten a `FINAL.md`.
 > Complementa `docs/PLA_NIVELLS_UNIVERSAL.md` (mides mesurades i decisions
 > D1/D2) i `docs/INVENTARI_NIVELLS.md` (dades dels 6 nivells).
 

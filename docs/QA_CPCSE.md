@@ -4,6 +4,20 @@
 > desviacions de comportament i l'assistent les reproduïx, les documenta i les
 > agrupa per aplicar-les en un sol build.
 
+## Regressió del mapa i de la càrrega de L1
+
+Des de l’arrel, amb `bluesb.dsk`, els símbols de la mateixa compilació i `tools/CPCSyntaxError-win64-v0.22.0/cpcse.exe`, executa `py -3 tools/smoke_cpcse.py` sense l’opció `-O` de Python. El guió fa tres arrencades independents del disc.
+
+| Prova | Condició per passar |
+|---|---|
+| `l1_map` | La pàgina a `0xC000` coincideix byte a byte amb `MAP.BIN` i la nota composta amb la màscara de `MAPSTICK.BIN`. |
+| `l1_idle` | Després de la càrrega, la signatura és `0xB0`, l’índex de nivell és 0 i `y8 > 0`. |
+| `l1_right` | Mateixes comprovacions i `x8` superior al repòs després de 32 fotogrames amb el joystick a la dreta. |
+
+Conserva els fitxers `.bmp` i `.sna` d’`obj/` abans de repetir la prova si hi ha una fallada. Si apareixen columnes al costat de STORE, revisa [la ubicació de la nota i del buffer de sector](FINAL.md#del-disc-al-primer-moviment). La comparació de VRAM no comprova el color del marge ni els registres del CRTC. Revisa també la captura.
+
+Per validar canvis al carregador, continua la partida per les transicions L1 → L6, comprova el final, torna al menú i inicia una altra partida. Anota per separat els passos comprovats.
+
 ## 1. Criteri de triatge
 
 | Prioritat | Exemples | Acció |
@@ -56,7 +70,9 @@ El script:
 
 Si el CPCSyntaxError no és al port 6128, es pot indicar `--port`.
 
-## 5. Backlog
+## 5. Backlog històric
+
+Les etiquetes de la taula descriuen el diagnòstic de cada sessió. A la versió de prellançament, l’autor ha validat L4 en diverses partides. Consulta [l’estat dels nivells](FINAL.md).
 
 | ID | Nivell / zona | Símptoma | Comportament esperat / DOS | Evidència | Causa / fitxer | Estat |
 |---|---|---|---|---|---|---|
@@ -74,14 +90,13 @@ Si el CPCSyntaxError no és al port 6128, es pot indicar `--port`.
 | **L4-005** | L4, checkpoint | El checkpoint queda 2 px per damunt del terra DOS | DOS reinicia amb peus a Y=304; CPC `PH=30` | `pack_level.py:234-239`, `main.c:46` | `chk_py=304-32=272`; amb `PH=30` els peus queden a 302. | **DIAGNOSTICADA** |
 | **L4-006** | L4, sales | Els tiles animats de les sales queden congelats | DOS actualitza tots els tiles visibles (`level.c:291-325`) | Auditoria estàtica de `pack_level.py` i `main.c` | Només es generen spans del mapa principal i no es crida l'actualització de tiles dins d'una sala. | **DIAGNOSTICADA** |
 
-### Lot actual
+### Lot de novembre
 
 Lot **L3-003, L3-004, HUD-001 i ALL-001** verificat amb CPCSyntaxError i
 ZEsarUX; build + `smoke_test --dsk-only` + `smoke_test --boot-only` OK.
 Selecció d'enemics **L3-002** i **L4** verificada per memòria i captures.
 `ALL-002` queda fora després de detectar una regressió de les reixes de L1.
-`L3-001` queda descartat. L4 té dos blockers diagnoticats (`op4..13` i
-aigua/rampes 13..15) que s'han de reproduir i corregir abans del seu QA de gameplay.
+`L3-001` queda descartat. En aquella sessió es van assenyalar les canonades i les rampes subaquàtiques de L4 per a proves de joc.
 
 ## 6. Historial de bugs verificats
 

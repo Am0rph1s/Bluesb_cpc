@@ -4,14 +4,11 @@ Reimplementació des de zero del clàssic **The Blues Brothers** (Titus Software
 
 El projecte substitueix la versió comercial històrica de CPC (Mode 1, 4 colors) per un motor que aprofita el maquinari: scroll CRTC per hardware, doble buffer circular a VRAM sense parpadeig, blitters de sprites en assemblador Z80 i física subpíxel fidel a la versió original de MS-DOS.
 
-## Estat actual (27/11/2026)
+## Estat actual (16/12/2026)
 
-* **6 nivells integrats**, selector de personatge/mapa, introducció, final i banda sonora AKG.
-* **Un sol disc DSK de 180 KB**: 23 fitxers, **174 de 180 blocs de 1 KB** ocupats (~6 KB lliures).
-* **Rendiment mesurat a L1**:
-  * quiet al spawn: **23,4 fps** (42,7 ms/frame);
-  * caminant per la ruta `cam_x4=0..76`: **14,6 fps** (68,48 ms/frame), abans 13,3 fps.
-* Build incremental amb caché SHA-256 i accelerador ZX0 natiu; validació automàtica de disc, arrencada i proves byte a byte en emuladors.
+**Prellançament jugable de principi a fi.** Inclou introducció, selecció de Jake o Elwood, mapa, sis nivells, final i música AKG. Tot cap en un disc de 180 KiB amb 24 fitxers i 3 KiB lliures.
+
+La [referència tècnica final](docs/FINAL.md) descriu el motor, les decisions de disseny i les proves de la revisió `74f590c`. En joc, la pantalla de 160 × 176 píxels reserva 16 línies per al marcador. El motor arriba a 25 fps sense scroll i baixa quan el treball supera els 40 ms.
 
 ---
 
@@ -31,9 +28,9 @@ El projecte substitueix la versió comercial històrica de CPC (Mode 1, 4 colors
 ## Els 6 nivells
 
 1. **L1 — Magatzem (`magasin`)**: caixes, prestatgeries, gossos, ascensors magnètics i sales interiors. Completat i estable.
-2. **L2 — Fàbrica (`ent`)**: premses hidràuliques, àcid, trampolins, aigua, rampes, gel i xemeneia. En validació fina.
-3. **L3 — Presó (`prison`)**: reixes, cel·les, palanques, trampilles, rates i bazuka. Integrat; pendents els movers `type 5`/`23`.
-4. **L4 — Clavegueres (`egou`)**: natació, aigua tòxica, rates, aranya i peixos. Primera passada; 26 enemics actius i 4 peixos grans pendents pel límit `ENEMY_N=26`.
+2. **L2 — Fàbrica (`ent`)**: premses hidràuliques, àcid, trampolins, aigua, rampes, gel i xemeneia.
+3. **L3 — Presó (`prison`)**: reixes, cel·les, palanques, trampilles, rates i bazuka.
+4. **L4 — Clavegueres (`egou`)**: natació, aigua tòxica, rates, aranya i peixos. S’han seleccionat els enemics per respectar el límit de 26 entrades.
 5. **L5 — Ciutat (`ville`)**: teulades, bastides i enemics saltadors. Integrat.
 6. **L6 — Concert**: escenari final, ascensors i seqüència endgame. Integrat.
 
@@ -59,20 +56,21 @@ Els paquets es comprimeixen amb ZX0. El carregador FDC llegeix sectors directame
 | Rang | Contingut |
 |---|---|
 | `0x0038..` | ISR IM1 (300 Hz; música a 50 Hz) |
-| `0x0100..0x3738` | Codi resident: **13.880 B** |
-| `0x3739..0x37FF` | Marge de codi: **200 B** |
-| `0x3800..0x3D2B` | Dades resident: **1.323 B** |
-| `0x3D80` | Canari de pila (`0x55AA`) |
-| `0x3D90..0x3FFE` | Pila: **622 B** (watermark L1: 75-83 B) |
+| `0x0100..0x372F` | Codi resident (`_CODE`), **13.872 B** |
+| `0x3730..0x37FF` | Marge de codi de **208 B** |
+| `0x3800..0x3D16` | Dades residents (`_DATA`), **1.303 B** |
+| `0x3D17..0x3D1E` | `_INITIALIZED` i `_INITIALIZER`, 4 B cadascun |
+| `0x3D80..0x3D8F` | Canari de pila de 8 paraules `0xAA55` |
+| `0x3D90` fins a `SP=0x3FFE` | **622 B** de pila |
 
 ### Bancs commutats (`0x4000..0x7FFF`)
 
 | Banc | Contingut principal |
 |---|---|
-| **C0/C1** | AKG `0x4000..0x4C00`; HUD `0x4C01..0x4FFF`; cançons `0x5000`; tires HUD; `LVLCHS=0x5D00`; codi de nivell; paràmetres `0x7680`; FDC `0x7800..0x7BFF`; còpia LVLCHS `0x7C00..0x7F5E` |
+| **C0/C1** | AKG `0x4000..0x4C00`; HUD `0x4C01..0x4FFF`; cançons `0x5000`; tires HUD; `LVLCHS=0x5D00`; codi de nivell; paràmetres `0x7680`; FDC `0x7800..0x7BFF`; còpia LVLCHS `0x7C00..0x7F5D` |
 | **C4** | Frontend i, durant el joc, tileset descomprimit |
 | **C5** | Mapa + sales + TRIG + codi de nivell; taula de salts a `0x7FE8` |
-| **C6** | Blocs ZX0; `s_spawn=0x4B14`; cache 6×512 B a `0x4C00..0x57FF`; dades `0x5800..0x59FE` (511 B); codi `0x5A00..0x79FF` (8.191 B); pool de fons `0x7A00..0x7FFF` |
+| **C6** | Blocs ZX0; `s_spawn=0x4B14`; cache 6×512 B a `0x4C00..0x57FF`; dades `0x5800..0x59FE` (511 B); codi `0x5A00..0x797C` (8.061 B); pool de fons `0x7A00..0x7FFF` |
 | **C7** | Frames de Jake/Elwood, objectes i restore del jugador a `0x7E80` |
 
 ### VRAM
@@ -91,7 +89,7 @@ El pacing va lligat a VBL, així que els fps es quantifiquen en `50/N`:
 * **16,7 fps** (60 ms): 1-2 enemics + scroll.
 * **12,5 fps** (80 ms): clústers de ~5 enemics.
 
-**25 fps caminant amb enemics + scroll no són assolibles** amb el doble buffer Mode 0 actual: caldria reduir el frame uns 20 ms i els blits ja són al límit del Z80 (59 T/byte). La via seria Mode 1 (4 colors) o una arquitectura diferent. La single-buffer amb sync nova tampoc arriba (73-83 ms de treball total).
+Amb uns **45 ms de treball** durant l’scroll es perd el segon VBL. El fotograma es presenta als 60 ms. Per mantenir 25 fps cal estalviar uns 5 ms més un marge per a les variacions de càrrega.
 
 ---
 
@@ -126,6 +124,7 @@ py -3 tools/pack_level.py 3 --outdir obj/lvl3
 
 * **ZEsarUX + ZRCP** (port 10000): control remot, tecles, memòria, breakpoints i captures. Les adreces s'envien en decimal. Veure [`docs/ZESARUX_ZRCP.md`](docs/ZESARUX_ZRCP.md).
 * **CPCSyntaxError**: proves byte a byte de VRAM/fons i benchmarks deterministes via `tools/cpcse_dbg.py`.
+* `py -3 tools/smoke_cpcse.py` compara el mapa amb la VRAM i comprova el moviment a L1 des del disc.
 * **Tests sintètics**: broadphase (200/200), flip (36/36), hit-box (660/660), guard del jugador (32.768 inicis + 190/190 proves reals).
 * **Auditoria de celes**: `py -3 tools/check_enemy_cells.py` després de modificar els generadors d'enemics.
 * **QA per lots**: [`docs/QA_CPCSE.md`](docs/QA_CPCSE.md) i `py -3 tools/qa_capture.py <ID>` per reproduir, capturar i agrupar errors abans de compilar.
@@ -150,11 +149,12 @@ py -3 tools/pack_level.py 3 --outdir obj/lvl3
 
 ## Documentació
 
+* [Referència tècnica final](docs/FINAL.md) amb els assoliments, els límits i les proves del motor.
 * [`docs/HANDOFF.md`](docs/HANDOFF.md): arquitectura i estat actual de referència.
 * [`docs/CHANGELOG.md`](docs/CHANGELOG.md): historial de canvis i sessions.
 * [`docs/PERF_REPORT_L1L2.md`](docs/PERF_REPORT_L1L2.md): mesures i anàlisi de rendiment.
 * [`docs/ARQUITECTURA_25FPS.md`](docs/ARQUITECTURA_25FPS.md): pacing i doble buffer.
-* [`docs/LEVEL_PACKAGE.md`](docs/LEVEL_PACKAGE.md): format dels paquets.
+* [`docs/LEVEL_PACKAGE.md`](docs/LEVEL_PACKAGE.md) conserva la proposta inicial dels paquets.
 * [`docs/OPTIMITZACIO_BUILD.md`](docs/OPTIMITZACIO_BUILD.md): build ràpid.
 * [`docs/PLA_NIVELLS_UNIVERSAL.md`](docs/PLA_NIVELLS_UNIVERSAL.md): arquitectura multi-nivell.
 * [`docs/DOS_CPC_COORDINATES.md`](docs/DOS_CPC_COORDINATES.md): conversió de coordenades.
@@ -164,10 +164,7 @@ py -3 tools/pack_level.py 3 --outdir obj/lvl3
 
 ## Límits i pendents
 
-* L4: 4 peixos grans fora per `ENEMY_N=26`; comportaments `op5/op12/op14/op15`; test manual de portes.
-* L3: movers `type 5`/`23`.
-* M1 v9 (repintat edge-only): pendent; seria la propera millora grossa.
-* Només queden ~6 KB al disc.
-* La cache C6 té 6 slots; més de 6 celes simultànies provoquen thrash.
-* C6 està a 1 B del pool de fons (`0x79FF`/`0x7A00`): qualsevol ampliació de codi exigeix optimitzar o reallotjar.
-* Per a 25 fps amb enemics + scroll caldria Mode 1 o una arquitectura diferent.
+* El disc té **3 KiB lliures**. Queden **208 B** de codi resident i **131 B** de codi a C6 abans dels fons.
+* L4 s’ha provat repetidament. S’han omès alguns enemics per respectar el límit de 26 entrades.
+* La memòria cau de C6 admet sis cel·les. Si se’n necessiten més, augmenten les descompressions.
+* Després de canviar el carregador, cal repetir també les transicions fins a L6 i el retorn al menú. La prova automàtica de L1 només cobreix l’arrencada, el mapa i el primer moviment.

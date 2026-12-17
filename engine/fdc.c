@@ -34,3 +34,4 @@ u8 fdc_load_file(u8 home_bank, const DiskFileDesc* desc, u8 dest_bank, void* des
     g_fdc_dest_addr    = dest_addr;
     return assets_fdc_load_generic();
 }
+

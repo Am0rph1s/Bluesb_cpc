@@ -71,17 +71,14 @@ _render_tile_fast::
     add     a, d
     ld      d, a                ;; DE = base page + byte offset, RA=0
 _render_tile_fast_de:
+    push    bc                  ;; LDI descompta BC: cal preservar-lo
     .rept 7
-    ld      a, (hl)
-    ld      (de), a
-    inc     hl
-    inc     e
-    ld      a, (hl)
-    ld      (de), a
+    ldi
+    ldi
     inc     hl
     inc     hl
-    inc     hl
-    dec     e
+    dec     de
+    dec     de
     ld      a, d
     add     a, #8
     ld      d, a
@@ -96,6 +93,7 @@ _render_tile_fast_de:
     ld      a, d
     sub     #0x38               ;; Restaura DE a RA=0 (preserva BC i DE!)
     ld      d, a
+    pop     bc
     ret
 
 ;; ============================================================
@@ -687,12 +685,78 @@ gtb_ret_ff$:
 ;; __sdcccall(1): HL = col, DE = row -> retorna A
 ;; ============================================================
 _tile_type::
-    xor     a
-    push    af
-    inc     sp
-    call    _get_trig_byte
+    ld      a, h
+    or      d
+    jr      nz, tt_one$
+    ld      c, l                ;; C = col
+    ld      a, (_s_lv + 5)      ;; room_row0
+    ld      b, a
+    ld      a, e
+    sub     b
+    jr      c, tt_main$
+    ld      b, a
+    ld      a, (_s_lv + 4)      ;; room_rows
+    cp      b
+    jr      c, tt_main$
+    jr      z, tt_main$
+    ld      a, (_s_lv + 7)      ;; room_total_cols
+    cp      c
+    jr      c, tt_main$
+    jr      z, tt_main$
+    ;; Dins sales
+    ld      a, b
+    add     a, a
+    ld      hl, #(_s_lv + 14)
+    add     a, l
+    ld      l, a
+    jr      nc, tt_r1$
+    inc     h
+tt_r1$:
+    ld      a, (hl)
+    inc     hl
+    ld      h, (hl)
+    ld      l, a
+    ld      d, #0
+    ld      e, c
+    add     hl, de
+    ld      de, (_s_lv + 56)
+    add     hl, de
+    ld      e, (hl)             ;; E = tile id
+    jr      tt_lookup$
+tt_main$:
+    ld      a, (_s_lv + 52)     ;; map_w
+    cp      c
+    jr      c, tt_one$
+    jr      z, tt_one$
+    ld      a, (_s_lv + 53)     ;; map_h
+    cp      e
+    jr      c, tt_one$
+    jr      z, tt_one$
+    ld      a, e
+    srl     a
+    ld      h, a
+    ld      a, #0
+    rra
+    or      c
+    ld      l, a
+    set     6, h
+    ld      e, (hl)             ;; E = tile id
+tt_lookup$:
+    ld      a, e
+    cp      #0xFF
+    jr      z, tt_one$
+    ld      l, e
+    ld      h, #0
+    ld      d, h
+    add     hl, hl
+    add     hl, hl
+    add     hl, de              ;; *5
+    ld      de, (_s_lv + 69)
+    add     hl, de
+    ld      a, (hl)
     cp      #0xFF
     ret     nz
+tt_one$:
     ld      a, #1
     ret
 
@@ -701,12 +765,78 @@ _tile_type::
 ;; __sdcccall(1): HL = col, DE = row -> retorna A
 ;; ============================================================
 _tile_flags::
-    ld      a, #1
-    push    af
-    inc     sp
-    call    _get_trig_byte
+    ld      a, h
+    or      d
+    jr      nz, tf_zero$
+    ld      c, l
+    ld      a, (_s_lv + 5)
+    ld      b, a
+    ld      a, e
+    sub     b
+    jr      c, tf_main$
+    ld      b, a
+    ld      a, (_s_lv + 4)
+    cp      b
+    jr      c, tf_main$
+    jr      z, tf_main$
+    ld      a, (_s_lv + 7)
+    cp      c
+    jr      c, tf_main$
+    jr      z, tf_main$
+    ld      a, b
+    add     a, a
+    ld      hl, #(_s_lv + 14)
+    add     a, l
+    ld      l, a
+    jr      nc, tf_r1$
+    inc     h
+tf_r1$:
+    ld      a, (hl)
+    inc     hl
+    ld      h, (hl)
+    ld      l, a
+    ld      d, #0
+    ld      e, c
+    add     hl, de
+    ld      de, (_s_lv + 56)
+    add     hl, de
+    ld      e, (hl)
+    jr      tf_lookup$
+tf_main$:
+    ld      a, (_s_lv + 52)
+    cp      c
+    jr      c, tf_zero$
+    jr      z, tf_zero$
+    ld      a, (_s_lv + 53)
+    cp      e
+    jr      c, tf_zero$
+    jr      z, tf_zero$
+    ld      a, e
+    srl     a
+    ld      h, a
+    ld      a, #0
+    rra
+    or      c
+    ld      l, a
+    set     6, h
+    ld      e, (hl)
+tf_lookup$:
+    ld      a, e
+    cp      #0xFF
+    jr      z, tf_zero$
+    ld      l, e
+    ld      h, #0
+    ld      d, h
+    add     hl, hl
+    add     hl, hl
+    add     hl, de
+    ld      de, (_s_lv + 69)
+    add     hl, de
+    inc     hl
+    ld      a, (hl)
     cp      #0xFF
     ret     nz
+tf_zero$:
     xor     a
     ret
 
@@ -801,33 +931,103 @@ _is_floor_solid::
     ;; Comprova si row >= room_row0
     ld      a, d
     or      a
-    jr      nz, ifs_ret_vy_ge0$ ;; row >= 256 -> sempre >= room_row_last
+    jp      nz, ifs_ret_vy_ge0$ ;; row >= 256 -> sempre >= room_row_last
     ld      a, (_s_lv + 5)      ;; room_row0
     cp      e
-    jr      z, ifs_in_room$
-    jr      c, ifs_in_room$     ;; e >= room_row0
+    jp      z, ifs_in_room$
+    jp      c, ifs_in_room$     ;; e >= room_row0
 
     ;; Mapa principal: if (row >= map_h - 1) return (vy >= 0);
     ld      a, (_s_lv + 53)     ;; map_h
     dec     a
     cp      e
-    jr      z, ifs_ret_vy_ge0$
-    jr      c, ifs_ret_vy_ge0$
+    jp      z, ifs_ret_vy_ge0$
+    jp      c, ifs_ret_vy_ge0$
     jr      ifs_check_op$
 
 ifs_in_room$:
     ;; Habitació: if (row >= room_row_last) return (vy >= 0);
     ld      a, (_s_lv + 68)     ;; room_row_last
     cp      e
-    jr      z, ifs_ret_vy_ge0$
-    jr      c, ifs_ret_vy_ge0$
+    jp      z, ifs_ret_vy_ge0$
+    jp      c, ifs_ret_vy_ge0$
 
 ifs_check_op$:
     push    bc                  ;; desa B = vy_hi, C = crouch
-    ld      a, #2
-    push    af
-    inc     sp
-    call    _get_trig_byte      ;; A = op
+    ld      a, h
+    or      d
+    jp      nz, ifs_op_ff$
+    ld      c, l                ;; C = col
+    ld      a, (_s_lv + 5)
+    ld      b, a
+    ld      a, e
+    sub     b
+    jp      c, ifs_op_main$
+    ld      b, a
+    ld      a, (_s_lv + 4)
+    cp      b
+    jp      c, ifs_op_main$
+    jp      z, ifs_op_main$
+    ld      a, (_s_lv + 7)
+    cp      c
+    jp      c, ifs_op_main$
+    jp      z, ifs_op_main$
+    ld      a, b
+    add     a, a
+    ld      hl, #(_s_lv + 14)
+    add     a, l
+    ld      l, a
+    jr      nc, ifs_op_r1$
+    inc     h
+ifs_op_r1$:
+    ld      a, (hl)
+    inc     hl
+    ld      h, (hl)
+    ld      l, a
+    ld      d, #0
+    ld      e, c
+    add     hl, de
+    ld      de, (_s_lv + 56)
+    add     hl, de
+    ld      e, (hl)
+    jp      ifs_op_lookup$
+ifs_op_main$:
+    ld      a, (_s_lv + 52)
+    cp      c
+    jp      c, ifs_op_ff$
+    jp      z, ifs_op_ff$
+    ld      a, (_s_lv + 53)
+    cp      e
+    jp      c, ifs_op_ff$
+    jp      z, ifs_op_ff$
+    ld      a, e
+    srl     a
+    ld      h, a
+    ld      a, #0
+    rra
+    or      c
+    ld      l, a
+    set     6, h
+    ld      e, (hl)
+ifs_op_lookup$:
+    ld      a, e
+    cp      #0xFF
+    jp      z, ifs_op_ff$
+    ld      l, e
+    ld      h, #0
+    ld      d, h
+    add     hl, hl
+    add     hl, hl
+    add     hl, de
+    ld      de, (_s_lv + 69)
+    add     hl, de
+    inc     hl
+    inc     hl
+    ld      a, (hl)
+    jp      ifs_op_done$
+ifs_op_ff$:
+    ld      a, #0xFF
+ifs_op_done$:
     pop     bc                  ;; B = vy_hi, C = crouch
     cp      #0xFF
     jr      z, ifs_ret_0$

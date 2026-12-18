@@ -82,6 +82,8 @@ LV_ROOMREST_ADDR = 0xE540
 LV_MAPZX_ADDR = 0xE600
 
 PLUS_OBJ = os.path.join(PROJ, "obj", "plus")
+CFLAGS_ENEMY_PLUS = ["-mz80", "--opt-code-speed", "--max-allocs-per-node", "40000", "--disable-warning", "110"]
+CFLAGS_BANK5_PLUS = ["-mz80", "--opt-code-speed", "--max-allocs-per-node", "40000", "--disable-warning", "110"]
 PLUS_ASSETS = os.path.join(PROJ, "assets", "plus")
 BBDATA = os.path.join(PROJ, "assets", "bbdata")
 
@@ -418,7 +420,7 @@ def build_plus_enemycode(equ_rel, force=False):
     ]
     if force or build.is_stale(rel, [src] + hdrs):
         build.run([build.SDCC, "-DPLUS_BUILD", "-I" + vdir] +
-                  build.INCLUDES + build.CFLAGS_ENEMY + ["-c", src, "-o", rel])
+                  build.INCLUDES + CFLAGS_ENEMY_PLUS + ["-c", src, "-o", rel])
         build.mark_fresh(rel, [src] + hdrs)
     ihx = os.path.join(PLUS_OBJ, "enemybank_plus.ihx")
     build.run([
@@ -449,7 +451,7 @@ def build_plus_levelcode(lid, equ_rel, force=False):
     c_rel = os.path.join(pdir, "level_code_plus.rel")
     if force or build.is_stale(c_rel, [c_src]):
         build.run([build.SDCC, "-DPLUS_BUILD", f"-DLEVEL_ID={lid}", "-I" + vdir] +
-                  build.INCLUDES + build.CFLAGS + ["-c", c_src, "-o", c_rel])
+                  build.INCLUDES + CFLAGS_BANK5_PLUS + ["-c", c_src, "-o", c_rel])
         build.mark_fresh(c_rel, [c_src])
     ihx = os.path.join(pdir, "levelcode_plus.ihx")
     build.run([
@@ -645,6 +647,26 @@ def write_cpr(slots, out_path):
         f.write(b"RIFF" + struct.pack("<I", len(chunks)) + chunks)
 
 
+
+def expand_player_frames_exp(raw, flip):
+    out = bytearray()
+    assert len(raw) == 29 * 240
+    for f in range(29):
+        fr = raw[f * 240:(f + 1) * 240]
+        for half_off, nrows in ((0, 16), (128, 14)):
+            for r in range(16):
+                row = fr[half_off + r * 8:half_off + r * 8 + 8] if r < nrows else bytes(8)
+                if flip:
+                    for b in reversed(row):
+                        out.append(b & 0x0F)
+                        out.append(b >> 4)
+                else:
+                    for b in row:
+                        out.append(b >> 4)
+                        out.append(b & 0x0F)
+    assert len(out) == 29 * 512
+    return bytes(out)
+
 def build_all(force=False):
     os.makedirs(PLUS_OBJ, exist_ok=True)
     ensure_plus_assets()
@@ -725,6 +747,16 @@ def build_all(force=False):
                   open(os.path.join(PLUS_ASSETS, "ELWOOD_P.BIN"), "rb").read(), "ELWOOD_P")
     place_in_slot(slots[ROM_SLOT_PLAYERS], EXTRA_ROM_ADDR,
                   open(os.path.join(PLUS_ASSETS, "EXTRA_P.BIN"), "rb").read(), "EXTRA_P")
+
+    # Slots 25..28: pre-expanded player frames (normal/flipped; direct ASIC copy)
+    jake_raw = open(os.path.join(PLUS_ASSETS, "JAKE_P.BIN"), "rb").read()
+    elwood_raw = open(os.path.join(PLUS_ASSETS, "ELWOOD_P.BIN"), "rb").read()
+    for k, (raw, flip, nm) in enumerate((
+        (jake_raw, 0, "JAKE_EXP_N"), (jake_raw, 1, "JAKE_EXP_F"),
+        (elwood_raw, 0, "ELWOOD_EXP_N"), (elwood_raw, 1, "ELWOOD_EXP_F"),
+    )):
+        exp = expand_player_frames_exp(raw, flip)
+        place_in_slot(slots[25 + k], 0xC000, exp, nm)
 
     # Slot 5 & 6: AKG ROM player + HUD + songs
     place_in_slot(slots[ROM_SLOT_MUS0], MUS_PLAYER_LOC, akg_rom_bin, "AKG_ROM_M0")

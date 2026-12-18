@@ -133,6 +133,8 @@ void lc_elev_draw_c(void) {
     u8 i;
     i16 view_x = (i16)(cam_x4 << 2);
     i16 view_y = (i16)(cam_row << 3);
+    i16 view_x_end = (i16)(view_x + 160);
+    i16 view_y_end = (i16)(view_y + 160);
 
     if (page > 1) return;
 
@@ -144,13 +146,15 @@ void lc_elev_draw_c(void) {
         if (e->drawn[page]) continue;
 
         world_x = (i16)(e->center_x - LC_SPR_HALF_W);
+        if (world_x >= view_x_end || (i16)(world_x + LC_SPR_W_PX) <= view_x) continue;
         world_y = (i16)(e->y - LC_OBJ_H);
+        if (world_y >= view_y_end || (i16)(world_y + LC_SPR_H) <= view_y) continue;
         clip_x0 = world_x > view_x ? world_x : view_x;
-        clip_x1 = (i16)(world_x + LC_SPR_W_PX) < (i16)(view_x + 160) ?
-                  (i16)(world_x + LC_SPR_W_PX) : (i16)(view_x + 160);
+        clip_x1 = (i16)(world_x + LC_SPR_W_PX) < view_x_end ?
+                  (i16)(world_x + LC_SPR_W_PX) : view_x_end;
         clip_y0 = world_y > view_y ? world_y : view_y;
-        clip_y1 = (i16)(world_y + LC_SPR_H) < (i16)(view_y + 160) ?
-                  (i16)(world_y + LC_SPR_H) : (i16)(view_y + 160);
+        clip_y1 = (i16)(world_y + LC_SPR_H) < view_y_end ?
+                  (i16)(world_y + LC_SPR_H) : view_y_end;
         if (clip_x0 >= clip_x1 || clip_y0 >= clip_y1) continue;
 
         start_byte = (u8)((clip_x0 - world_x) >> 1);

@@ -13,6 +13,7 @@
 #define ROM_SLOT_FSPLASH     2
 #define ROM_SLOT_FMAP        3
 #define ROM_SLOT_PLAYERS     4
+#define ROM_SLOT_PLAYEREXP_BASE 25
 #define ROM_SLOT_MUS0        5
 #define ROM_SLOT_MUS1        6
 #define ROM_SLOT_TILES_BASE  7
@@ -44,6 +45,7 @@ extern u8  g_plus_spr_grate;
 extern i16 g_plus_spr_x;
 extern i16 g_plus_spr_y;
 extern u8  g_plus_spr_mag;
+extern u8  g_plus_spr_expanded;
 extern i16 g_plus_bubble_wx;
 extern i16 g_plus_bubble_wy;
 extern u8  g_plus_bubble_on;
@@ -55,10 +57,13 @@ void plus_set_hud_pal(const u8* pal32);
 void plus_palette_black(void);
 void plus_palette_restore(void);
 void plus_set_pen12(u8 pen, u16 rb_g);
+void plus_spr_init(void);
 void plus_spr_hide_all(void);
 void plus_spr_hide(u8 slot);
 void plus_spr_apply(u8 slot);
+void plus_spr_flush(void);
 void plus_spr_upload(const u8* src_128);
+void plus_spr_upload_exp(const u8* src_exp);
 void plus_set_scroll(u8 sscr);
 void plus_set_split(u8 line, u16 ssa);
 void plus_set_pri(u8 line);

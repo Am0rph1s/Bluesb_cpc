@@ -81,7 +81,8 @@ typedef struct {
 Enemy s_enemies[ENEMY_N];
 Projectile s_proj;
 #ifdef PLUS_BUILD
-static u16 s_plus_en_key[11];
+u16 s_plus_en_key[11];
+static u8  s_plus_en_used;
 #else
 // 8 bytes Mode 0 per fila x 7 files = 56 B per pagina. La bola de L3 fa
 // 16 px d'amplada, pero en Mode 0 segueix sent exactament 8 bytes per fila.
@@ -120,6 +121,13 @@ extern u8 tile_wall_probe(u16 col, u16 row);
 extern void en2_flip_cell(const u8* src, u8* dst);
 extern u8 s_en_visible[32];
 extern u8 en2_build_visible(void);
+#ifdef PLUS_BUILD
+extern u8 s_en_active[32];
+extern u8 en2_build_active(void);
+#endif
+#ifdef PLUS_BUILD
+extern void en2_plus_draw_pair(u16 a, u16 b);
+#endif
 extern i8 en2_hit_box_fast(void);
 
 // Descompressor ZX0 resident (Bloc 0; sempre mapejat, es pot cridar des de C6).
@@ -291,13 +299,27 @@ static i16 en2_fall(Enemy* e, i16 y, u8 kind) {
 }
 
 void en2_update(void) {
+#ifdef PLUS_BUILD
+    u8 i, n;
+#else
     u8 i;
+#endif
     g_en_view_x = (i16)(g_cam_x4 << 2);
     g_en_view_y = (i16)(g_cam_row << 3);
     g_en_jake_x = (i16)(s_px8 >> 3);
     g_en_jake_y = (i16)(s_py8 >> 3);
     g_en_overlap = 0;
 
+#ifdef PLUS_BUILD
+    g_en_act_xmin = (i16)(g_en_view_x - 78);
+    g_en_act_ymin8 = (i16)((g_en_view_y - 132) << 3);
+
+    n = en2_build_active();
+    for (i = 0; i < n; i++) {
+        u8 idx = s_en_active[i];
+        Enemy* e = &s_enemies[idx];
+        const Spawn* sp = &s_spawn[idx];
+#else
     Enemy* e = s_enemies;
     const Spawn* sp = s_spawn;
     g_en_act_xmin = (i16)(g_en_view_x - 78);
@@ -307,6 +329,7 @@ void en2_update(void) {
         if ((u16)(sp->x - g_en_act_xmin) > 300 ||
             (u16)(sp->y8 - g_en_act_ymin8) > (450 << 3))
             continue;
+#endif
 
         // M1 v6: marca si aquest enemic trepitja la caixa del Jake.
         // Coordenades de MON pels dos (g_en_jake_x/y = s_px8>>3/s_py8>>3):
@@ -629,18 +652,18 @@ void en2_draw(void) {
         if (cell >= ENEMY_CELLS) cell = 0;
         {
             u8 flip = (u8)(e->dir < 0);
-            const u8* base = (const u8*)(0xE000u + ((u16)cell << 8));
-            u8 s_top = (u8)(4 + (used << 1));
-            en2_plus_slot_update(s_top, base, (u8)(cell << 1), flip, sx, sy, 16);
-            en2_plus_slot_update((u8)(s_top + 1), base + 128, (u8)((cell << 1) + 1), flip, sx, (i16)(sy + 16), 16);
+            u8 pack = (u8)((cell & 0x0Fu) | (flip << 4) | (used << 5));
+            en2_plus_draw_pair((u16)(pack | ((u16)(u8)(sx + 16) << 8)),
+                               (u16)(u8)(sy + 32));
             used++;
         }
     }
-    for (; used < 5; used++) {
+    for (; used < s_plus_en_used; used++) {
         u8 s_top = (u8)(4 + (used << 1));
         plus_spr_hide(s_top);
         plus_spr_hide((u8)(s_top + 1));
     }
+    s_plus_en_used = used;
 
     if (s_proj.kind) {
         u8 flip = (u8)(s_proj.vx < 0);
@@ -866,6 +889,7 @@ void en2_room_exit(void) {
     Enemy* e = s_enemies;
 
 #ifdef PLUS_BUILD
+    s_plus_en_used = 0;
     for (i = 0; i < 11; i++) {
         s_plus_en_key[i] = 0xFFFFu;
         plus_spr_hide((u8)(4 + i));

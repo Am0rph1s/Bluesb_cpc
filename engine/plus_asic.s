@@ -33,7 +33,11 @@
         .globl _plus_spr_hide_all
         .globl _plus_spr_hide
         .globl _plus_spr_apply
+        .globl _plus_spr_flush
+        .globl _plus_spr_init
         .globl _plus_spr_upload
+        .globl _plus_spr_upload_exp
+        .globl _g_plus_spr_expanded
         .globl _plus_set_scroll
         .globl _g_plus_sscr
         .globl _plus_set_split
@@ -42,6 +46,8 @@
 .area _DATA
 
 _plus_stage:        .ds 256
+;; Ombra dels 16 sprites: 8 B per slot. [0]=dirty, [1..2]=x, [3..4]=y, [5]=mag
+_plus_spr_shadow:   .ds 128
 _g_plus_bg_pal12::  .ds 32
 _g_plus_spr_pal12:: .ds 30
 _g_plus_hud_pal12:: .ds 32
@@ -50,6 +56,8 @@ _g_plus_spr_slot::  .ds 1
 _g_plus_spr_flip::  .ds 1
 _g_plus_spr_clip::  .ds 1
 _g_plus_spr_grate:: .ds 1
+_g_plus_spr_expanded:: .db 0
+upx_left:           .db 0
 _g_plus_spr_x::     .ds 2
 _g_plus_spr_y::     .ds 2
 _g_plus_spr_mag::   .ds 1
@@ -175,9 +183,44 @@ _plus_set_pen12::
         jp asic_exit
 
 ;; ----------------------------------------------------------------------------
+;; void plus_spr_init(void)
+;; Genera la taula byte>>4 a 0x3700 (256 B) i neteja la taula d'ombra.
+;; ----------------------------------------------------------------------------
+_plus_spr_init::
+        xor a
+        ld (_g_plus_spr_expanded), a
+        ld hl, #_plus_spr_shadow
+        ld de, #_plus_spr_shadow
+        inc de
+        ld bc, #127
+        ld (hl), #0
+        ldir
+
+        ld hl, #0x3700
+        xor a
+        ld c, #16
+init_lut_outer:
+        ld b, #16
+init_lut_inner:
+        ld (hl), a
+        inc hl
+        djnz init_lut_inner
+        inc a
+        dec c
+        jr nz, init_lut_outer
+        ret
+
+;; ----------------------------------------------------------------------------
 ;; void plus_spr_hide_all(void)
 ;; ----------------------------------------------------------------------------
 _plus_spr_hide_all::
+        ld hl, #_plus_spr_shadow
+        ld de, #_plus_spr_shadow
+        inc de
+        ld bc, #127
+        ld (hl), #0
+        ldir
+
         call asic_enter
         ld hl, #0x6004
         ld de, #8
@@ -191,30 +234,47 @@ hide_all_lp:
 
 ;; ----------------------------------------------------------------------------
 ;; void plus_spr_hide(u8 slot) -- A = slot
+;; Marca el slot com a ocult a l'ombra (l'escriptura ASIC es difereix a flush).
 ;; ----------------------------------------------------------------------------
 _plus_spr_hide::
         add a, a
         add a, a
         add a, a
-        add a, #4
         ld e, a
-        ld d, #0x60
-        call asic_enter
-        xor a
-        ld (de), a
-        jp asic_exit
+        ld d, #0
+        ld hl, #_plus_spr_shadow
+        add hl, de
+        inc hl
+        inc hl
+        inc hl
+        inc hl
+        inc hl                  ;; HL = &shadow[slot].mag (offset 5)
+        ld a, (hl)
+        or a
+        ret z                   ;; ja estava ocult: res a fer
+        ld (hl), #0
+        dec hl
+        dec hl
+        dec hl
+        dec hl
+        dec hl                  ;; HL = &shadow[slot].dirty (offset 0)
+        ld (hl), #1
+        ret
 
 ;; ----------------------------------------------------------------------------
 ;; void plus_spr_apply(u8 slot) -- A = slot
-;; Writes _g_plus_spr_x, _g_plus_spr_y, _g_plus_spr_mag to 0x6000 + slot*8
+;; Desa x/y/mag a la taula d'ombra; l'escriptura ASIC es fa a plus_spr_flush.
 ;; ----------------------------------------------------------------------------
 _plus_spr_apply::
         add a, a
         add a, a
         add a, a
-        ld l, a
-        ld h, #0x60
-        call asic_enter
+        ld e, a
+        ld d, #0
+        ld hl, #_plus_spr_shadow
+        add hl, de
+        ld (hl), #1             ;; dirty
+        inc hl
         ld a, (_g_plus_spr_x)
         ld (hl), a
         inc hl
@@ -229,6 +289,61 @@ _plus_spr_apply::
         inc hl
         ld a, (_g_plus_spr_mag)
         ld (hl), a
+        ret
+
+;; ----------------------------------------------------------------------------
+;; void plus_spr_flush(void)
+;; Escriu a ASIC tots els slots marcats dirty en una sola sessio ASIC.
+;; ----------------------------------------------------------------------------
+_plus_spr_flush::
+        call asic_enter
+        ld hl, #_plus_spr_shadow
+        ld de, #0x6000
+        ld b, #16
+flush_lp:
+        ld a, (hl)
+        or a
+        jr z, flush_skip
+        ld (hl), #0
+        inc hl
+        ld a, (hl)
+        ld (de), a
+        inc hl
+        inc de
+        ld a, (hl)
+        ld (de), a
+        inc hl
+        inc de
+        ld a, (hl)
+        ld (de), a
+        inc hl
+        inc de
+        ld a, (hl)
+        ld (de), a
+        inc hl
+        inc de
+        ld a, (hl)
+        ld (de), a
+        inc hl
+        inc hl
+        inc hl                  ;; HL = seguent slot (base+8)
+        inc de
+        inc de
+        inc de
+        inc de                  ;; DE = seguent slot (base+8)
+        jr flush_next
+flush_skip:
+        ld a, l
+        add a, #8
+        ld l, a
+        jr nc, flush_skip_nc
+        inc h
+flush_skip_nc:
+        ld a, e
+        add a, #8
+        ld e, a
+flush_next:
+        djnz flush_lp
         jp asic_exit
 
 ;; ----------------------------------------------------------------------------
@@ -239,97 +354,91 @@ _plus_spr_apply::
 ;; (~1.4 scanlines DI per burst) so PRI raster IRQs are never delayed.
 ;; ----------------------------------------------------------------------------
 _plus_spr_upload::
+        ld b, h
+        ld c, l                 ;; BC = src pointer
         ld de, #_plus_stage
         xor a
         ld (up_row), a
 
 up_row_lp:
         ld a, (up_row)
+        push bc
         ld c, a
         ld a, (_g_plus_spr_clip)
         cp c
-        jr z, up_zero_row
-        jr c, up_zero_row
+        pop bc
+        jp z, up_zero_row
+        jp c, up_zero_row
 
         ld a, (_g_plus_spr_flip)
         or a
-        jr nz, up_row_flip
+        jp nz, up_row_flip
 
-        ;; Normal row: 8 source bytes -> 16 ASIC bytes left-to-right (no DI)
-        ld b, #8
-up_norm_lp:
+        ;; Normal row: 8 bytes -> 16 ASIC bytes using LUT byte>>4 @ 0x3700
+        ld hl, #0x3700
+        .rept 8
+        ld a, (bc)
+        inc bc
+        ld l, a
         ld a, (hl)
-        inc hl
-        ld c, a
-        rrca
-        rrca
-        rrca
-        rrca
+        ld (de), a
+        inc de
+        ld a, l
         and #0x0F
         ld (de), a
         inc de
-        ld a, c
-        and #0x0F
-        ld (de), a
-        inc de
-        djnz up_norm_lp
-        jr up_row_next
+        .endm
+        jp up_row_next
 
 up_row_flip:
-        ;; H-flip row: read HL+7 backwards, swap low/high nibbles (no DI)
-        push hl
-        ld a, l
-        add a, #7
-        ld l, a
-        jr nc, up_f_no_c
-        inc h
-up_f_no_c:
-        ld b, #8
-up_flip_lp:
-        ld a, (hl)
-        dec hl
-        ld c, a
-        and #0x0F
-        ld (de), a
-        inc de
+        ;; H-flip row: read backwards from BC+7, swap nibbles (low first)
         ld a, c
-        rrca
-        rrca
-        rrca
-        rrca
+        add a, #7
+        ld c, a
+        jr nc, up_f_no_c
+        inc b
+up_f_no_c:
+        ld hl, #0x3700
+        .rept 8
+        ld a, (bc)
+        dec bc
+        ld l, a
+        ld a, l
         and #0x0F
         ld (de), a
         inc de
-        djnz up_flip_lp
-        pop hl
-        ld a, l
-        add a, #8
-        ld l, a
+        ld a, (hl)
+        ld (de), a
+        inc de
+        .endm
+        ;; BC = row_start-1 -> next row_start+8
+        ld a, c
+        add a, #9
+        ld c, a
         jr nc, up_row_next
-        inc h
+        inc b
         jr up_row_next
 
 up_zero_row:
-        ;; Zero out clipped rows without dereferencing out-of-frame (HL)
-        ld a, l
+        ;; Zero out clipped rows without dereferencing out-of-frame
+        ld a, c
         add a, #8
-        ld l, a
+        ld c, a
         jr nc, up_z_no_c
-        inc h
+        inc b
 up_z_no_c:
         xor a
-        ld b, #16
-up_z_lp:
+        .rept 16
         ld (de), a
         inc de
-        djnz up_z_lp
+        .endm
 
 up_row_next:
         ld a, (up_row)
         inc a
         ld (up_row), a
         cp #16
-        jr nz, up_row_lp
+        jp nz, up_row_lp
 
         ;; Optional L1 grate mask applied on PLUS_STAGE (still EI!)
         ld a, (_g_plus_spr_grate)
@@ -387,15 +496,75 @@ up_copy_asic:
         ld a, #16
         ld (up_row), a
 up_copy_lp:
-        call asic_enter
+        di
+        ld bc, #0x7FB8
+        out (c), c
         .rept 16
         ldi
         .endm
-        call asic_exit
+        ld bc, #0x7FA0
+        out (c), c
+        ei
         ld a, (up_row)
         dec a
         ld (up_row), a
         jr nz, up_copy_lp
+        ret
+
+;; ----------------------------------------------------------------------------
+;; void plus_spr_upload_exp(const u8* src_exp) -- HL = 16 B/row expanded source
+;; Direct copy (no phase 1) from pre-expanded cart frames to ASIC slot.
+;; ----------------------------------------------------------------------------
+_plus_spr_upload_exp::
+        ld a, (_g_plus_spr_slot)
+        and #0x0F
+        add a, #0x40
+        ld d, a
+        ld e, #0
+        ld a, (_g_plus_spr_clip)
+        or a
+        jr z, upx_zeros
+        ld (upx_left), a
+upx_copy_lp:
+        di
+        ld bc, #0x7FB8
+        out (c), c
+        .rept 16
+        ldi
+        .endm
+        ld bc, #0x7FA0
+        out (c), c
+        ei
+        ld a, (upx_left)
+        dec a
+        ld (upx_left), a
+        jr nz, upx_copy_lp
+upx_zeros:
+        ld a, #16
+        ld b, a
+        ld a, (_g_plus_spr_clip)
+        ld c, a
+        ld a, b
+        sub c
+        jr z, upx_done
+        ld (upx_left), a
+upx_zero_lp:
+        di
+        ld bc, #0x7FB8
+        out (c), c
+        xor a
+        .rept 16
+        ld (de), a
+        inc de
+        .endm
+        ld bc, #0x7FA0
+        out (c), c
+        ei
+        ld a, (upx_left)
+        dec a
+        ld (upx_left), a
+        jr nz, upx_zero_lp
+upx_done:
         ret
 
 ;; ----------------------------------------------------------------------------

@@ -285,7 +285,11 @@ static void plus_put_c7_slot(u8 slot, const u8* src, i16 sx, i16 sy, u8 max_rows
             g_plus_spr_flip = flip;
             g_plus_spr_clip = clip;
             g_plus_spr_grate = grate;
-            plus_spr_upload(src + ((u16)skip << 3));
+            if (g_plus_spr_expanded) {
+                plus_spr_upload_exp(src + ((u16)skip << 4));
+            } else {
+                plus_spr_upload(src + ((u16)skip << 3));
+            }
         }
     }
     g_plus_spr_x = (i16)((sx << 2) + PLUS_SPR_X_OFF);
@@ -1411,6 +1415,9 @@ void main(void) {
     cpct_memcpy((void*)CRT_IDATA_DST, (void*)CRT_IDATA_SRC, CRT_IDATA_LEN);
     stack_canary_init();
     cpc_install_isr();
+#ifdef PLUS_BUILD
+    plus_spr_init();
+#endif
 
 #ifndef PLUS_BUILD
     fdc_motor_off();
@@ -1830,26 +1837,41 @@ void main(void) {
 
         dbg_border(0x52);
         {
-            u8 prev_b = bank_set(ROM_SLOT_PLAYERS);
+            u8 use_exp = (u8)(g_grate_enable == 0);
+            u8 prev_b = bank_set(use_exp
+                ? (u8)(ROM_SLOT_PLAYEREXP_BASE + (g_player_choice ? 2 : 0) + (g_face ? 1 : 0))
+                : ROM_SLOT_PLAYERS);
             i16 cam_x = (i16)g_cam_x_px;
             i16 cam_y = (i16)g_cam_y_px;
             if (s_climb_prev != 3 && (s_dying_timer || !(s_invuln_timer & 2))) {
                 i16 px_s = (i16)(s_ps_px - cam_x);
                 i16 py_s = (i16)(s_ps_py - cam_y);
-                const u8* fbase = (const u8*)((g_player_choice ? 0xDC00u : 0xC000u) +
-                                              ((u16)s_mn_cur << 8) - ((u16)s_mn_cur << 4));
-                u8 grate_flag = g_grate_enable ? (u8)(0x80 | (g_grate_phase_x & 1)) : 0;
-                u8 grate_hash = g_grate_enable
-                    ? (u8)(0x80 | ((g_grate_phase_x & 1) << 6) | ((g_grate_left & 7) << 3) | (g_grate_right & 7))
-                    : 0;
-                plus_put_c7_slot(0, fbase, px_s, py_s, 16, g_face, grate_flag,
-                                 &s_plus_pl_key[0], s_mn_cur, &s_plus_pl_grate[0], grate_hash);
-                plus_put_c7_slot(1, fbase + 128, px_s, (i16)(py_s + 16), 14, g_face, grate_flag,
-                                 &s_plus_pl_key[1], s_mn_cur, &s_plus_pl_grate[1], grate_hash);
+                if (use_exp) {
+                    const u8* fbase = (const u8*)(0xC000u + ((u16)s_mn_cur << 9));
+                    g_plus_spr_expanded = 1;
+                    plus_put_c7_slot(0, fbase, px_s, py_s, 16, g_face, 0,
+                                     &s_plus_pl_key[0], s_mn_cur, &s_plus_pl_grate[0], 0);
+                    plus_put_c7_slot(1, fbase + 256, px_s, (i16)(py_s + 16), 14, g_face, 0,
+                                     &s_plus_pl_key[1], s_mn_cur, &s_plus_pl_grate[1], 0);
+                    g_plus_spr_expanded = 0;
+                } else {
+                    const u8* fbase = (const u8*)((g_player_choice ? 0xDC00u : 0xC000u) +
+                                                  ((u16)s_mn_cur << 8) - ((u16)s_mn_cur << 4));
+                    u8 grate_flag = g_grate_enable ? (u8)(0x80 | (g_grate_phase_x & 1)) : 0;
+                    u8 grate_hash = g_grate_enable
+                        ? (u8)(0x80 | ((g_grate_phase_x & 1) << 6) | ((g_grate_left & 7) << 3) | (g_grate_right & 7))
+                        : 0;
+                    plus_put_c7_slot(0, fbase, px_s, py_s, 16, g_face, grate_flag,
+                                     &s_plus_pl_key[0], s_mn_cur, &s_plus_pl_grate[0], grate_hash);
+                    plus_put_c7_slot(1, fbase + 128, px_s, (i16)(py_s + 16), 14, g_face, grate_flag,
+                                     &s_plus_pl_key[1], s_mn_cur, &s_plus_pl_grate[1], grate_hash);
+                }
             } else {
+                g_plus_spr_expanded = 0;
                 plus_spr_hide(0);
                 plus_spr_hide(1);
             }
+            if (use_exp) bank_set(ROM_SLOT_PLAYERS);
 
             if (s_carry_kind == 1) {
                 if (!s_carry_state && (s_invuln_timer & 2)) {
@@ -1908,6 +1930,7 @@ void main(void) {
         }
 
         dbg_border(0x47);
+        plus_spr_flush();
         hud_render(0, 0);
 
         if (s_dying_timer && g_lives_count <= 1) {

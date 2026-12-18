@@ -26,6 +26,7 @@ Genera tots els fitxers sota assets/plus/ sense alterar assets/bbdata/:
 import json
 import os
 import sys
+from functools import lru_cache
 from PIL import Image, ImageDraw
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -45,7 +46,6 @@ import ast
 from unsqz import unsqz  # noqa: E402
 from ilbm import read_ilbm  # noqa: E402
 from sprites import load_sqv_frames  # noqa: E402
-from convert_tileset_m0 import convert_tileset  # noqa: E402
 import gen_enemy_frames as ge1  # noqa: E402
 import gen_enemy2_frames as ge2  # noqa: E402
 import gen_enemy3_frames as ge3  # noqa: E402
@@ -155,6 +155,95 @@ def extract_ilbm_pal12(path):
     return w, h, pal12, px
 
 
+def decode_m0_byte(byte):
+    """Invers de encode_m0_byte: retorna els dos indexs de pen (0..15)."""
+    p0 = (((byte >> 7) & 1) | (((byte >> 3) & 1) << 1)
+          | (((byte >> 5) & 1) << 2) | (((byte >> 1) & 1) << 3))
+    p1 = (((byte >> 6) & 1) | (((byte >> 2) & 1) << 1)
+          | (((byte >> 4) & 1) << 2) | ((byte & 1) << 3))
+    return p0, p1
+
+
+def remap_mode0_bytes(buf, lut):
+    """Remapa tots els indexs de pen d'un flux Mode 0 segons lut[0..15]."""
+    out = bytearray(len(buf))
+    for i, byte in enumerate(buf):
+        p0, p1 = decode_m0_byte(byte)
+        out[i] = encode_m0_byte(lut[p0], lut[p1])
+    return bytes(out)
+
+
+def load_palette_json_rgb4(path):
+    """Carrega palette.json (16 pens) i retorna els RGB en 4 bits/canal."""
+    pj = json.load(open(path, "r", encoding="utf-8"))
+    pal = [None] * 16
+    for item in pj:
+        pal[item["pen"]] = tuple((v >> 4) & 0x0F for v in item["rgb"])
+    assert all(c is not None for c in pal), path
+    return pal
+
+
+def nearest_palette_lut(src_pal, dst_pal):
+    """LUT src pen -> index de dst_pal mes proper (pot repetir desti)."""
+    return [
+        min(range(len(dst_pal)), key=lambda j: _rgb12_dist2(src_pal[p], dst_pal[j]))
+        for p in range(16)
+    ]
+
+
+def injective_palette_lut(src_pal, dst_pal, used_pens):
+    """Assigna cada pen usat a un index diferent de dst_pal (minima distancia
+    RGB12 total). Aixi dos colors diferents de l'art editat no col.lapsen."""
+    used = sorted(used_pens)
+    n = len(used)
+    m = len(dst_pal)
+    costs = [
+        [_rgb12_dist2(src_pal[p], dst_pal[j]) for j in range(m)]
+        for p in used
+    ]
+
+    @lru_cache(maxsize=None)
+    def solve(i, mask):
+        if i == n:
+            return 0, ()
+        best_cost = 1 << 60
+        best_sel = None
+        for j in range(m):
+            if mask & (1 << j):
+                continue
+            c, rest = solve(i + 1, mask | (1 << j))
+            val = costs[i][j] + c
+            if val < best_cost:
+                best_cost = val
+                best_sel = (j,) + rest
+        return best_cost, best_sel
+
+    _, assign = solve(0, 0)
+    lut = [None] * 16
+    for p, j in zip(used, assign):
+        lut[p] = j
+    unused_dst = [j for j in range(m) if j not in assign]
+    for p in range(16):
+        if lut[p] is not None:
+            continue
+        if unused_dst:
+            j = min(unused_dst, key=lambda j: _rgb12_dist2(src_pal[p], dst_pal[j]))
+            unused_dst.remove(j)
+        else:
+            j = min(range(m), key=lambda j: _rgb12_dist2(src_pal[p], dst_pal[j]))
+        lut[p] = j
+    return lut
+
+
+def used_mode0_pens(buf):
+    used = set()
+    for byte in buf:
+        p0, p1 = decode_m0_byte(byte)
+        used.add(p0)
+        used.add(p1)
+    return used
+
+
 def interleave_160x200(px, row_offset=0, map_fn=None):
     """Empaqueta 320x200 (2->1 Mode 0 prioritari) a 16384 B entrellacat VRAM."""
     lin = bytearray(16000)
@@ -258,9 +347,15 @@ def pack_player_nibble_frame(frames, idx, is_swim=False, is_float=False):
 
 
 def build_front_plus(spr_frames):
-    # 1. SPLASH_P (PRES.SQZ meitat superior 320x200)
-    _, _, pal_splash, px_splash = extract_ilbm_pal12(os.path.join(BBDATA, "PRES.SQZ"))
-    splash_bin = interleave_160x200(px_splash, row_offset=0)
+    # 1. SPLASH_P: art editat de la versio CPC 6128 (credits TITUS 1991 /
+    #    CPC 6128 PORT BY XEVIMET4L 2026) remapat a la paleta 12-bit DOS de PRES.SQZ.
+    _, _, pal_splash, _ = extract_ilbm_pal12(os.path.join(BBDATA, "PRES.SQZ"))
+    splash_src = open(os.path.join(BBDATA, "SPLASH.BIN"), "rb").read()
+    assert len(splash_src) == 16384
+    splash_src_pal = load_palette_json_rgb4(
+        os.path.join(GRAPHICS_EDIT, "screen_splash", "palette.json"))
+    splash_lut = nearest_palette_lut(splash_src_pal, pal_splash)
+    splash_bin = remap_mode0_bytes(splash_src, splash_lut)
     open(os.path.join(OUT_DIR, "SPLASH_P.BIN"), "wb").write(splash_bin)
     open(os.path.join(OUT_DIR, "SPLASH_P.PAL12"), "wb").write(rgb12_to_asic_bytes(pal_splash))
 
@@ -355,84 +450,26 @@ def build_front_plus(spr_frames):
 
 
 def build_tilesets_plus():
-    """Converteix tileset_dos.png -> 128x256 en indexs DOS 0..15 i aplica la mateixa
-    compactacio 1:1 que TILESETC0..5.BIN cap a TILESETP0..5.BIN."""
+    """Converteix els tilesets compactes editats de la versio CPC 6128
+    (TILESETC0..5.BIN, pens de graphics_edit/levelN/palette.json) a la
+    paleta 12-bit DOS CK1, mantenint l'ordre compacte que espera el joc."""
     level_bg_pals = []
     for lid in range(6):
-        _, _, ck_pal12, _ = extract_ilbm_pal12(os.path.join(BBDATA, LEVEL_CK1[lid]))
-        level_bg_pals.append(ck_pal12)
-        open(os.path.join(OUT_DIR, f"LEVEL_BG_{lid}.PAL12"), "wb").write(rgb12_to_asic_bytes(ck_pal12))
+        ck_pal = extract_ilbm_pal12(os.path.join(BBDATA, LEVEL_CK1[lid]))[2]
+        level_bg_pals.append(ck_pal)
+        open(os.path.join(OUT_DIR, f"LEVEL_BG_{lid}.PAL12"), "wb").write(rgb12_to_asic_bytes(ck_pal))
 
-        src_png = os.path.join(GRAPHICS_EDIT, LEVEL_FOLDERS[lid], "tileset_dos.png")
-        im_dos = Image.open(src_png)
-        im_m0 = convert_tileset(im_dos, lid)
-        px_data = list(im_m0.getdata())
-
-        # Empaqueta els 256 tiles 8x16 Mode 0 (4 bytes/fila x 16 = 64 B/tile)
-        full_plus = []
-        for t in range(256):
-            tx = (t % 16) * 8
-            ty = (t // 16) * 16
-            blk = bytearray(64)
-            for y in range(16):
-                row_base = (ty + y) * 128 + tx
-                for xb in range(4):
-                    p0 = px_data[row_base + xb * 2] & 0x0F
-                    p1 = px_data[row_base + xb * 2 + 1] & 0x0F
-                    blk[y * 4 + xb] = encode_m0_byte(p0, p1)
-            full_plus.append(bytes(blk))
-
-        # Casos especials refinats per l'usuari (preservant estetica + colors DOS):
-        # L1 tiles 13 i 14: bisell net d'1 px fosc al mur dret/esquerre per no trencar la linia vertical
-        if lid == 0:
-            # Llegeix TILESET0.BIN (tiles 13/14 tenen l'amplada de paret refinada): en DOS paret gris/blau és pen 2/3/4/11
-            # Preservem els 2 pixels finals/inicials nets en color 11 (vora fosca) sense taques negres fora de lloc.
-            pass
-
-        # Reconstruccio exacta de tile_order (pack_level.py ordena ascendentment + switch_targets al final)
+        src_pal = load_palette_json_rgb4(
+            os.path.join(GRAPHICS_EDIT, LEVEL_FOLDERS[lid], "palette.json"))
         ts_c = open(os.path.join(BBDATA, f"TILESETC{lid}.BIN"), "rb").read()
-        ts_f = open(os.path.join(BBDATA, f"TILESET{lid}.BIN"), "rb").read()
-        m_orig = open(os.path.join(BBDATA, f"MAP{lid}.BIN"), "rb").read()
-        m_comp = open(os.path.join(BBDATA, f"MAPC{lid}.BIN"), "rb").read()
-        r_orig = open(os.path.join(BBDATA, f"ROOMS{lid}.BIN"), "rb").read()
-        r_comp = open(os.path.join(BBDATA, f"ROOMSC{lid}.BIN"), "rb").read()
-        t_orig = open(os.path.join(BBDATA, f"TRIG{lid}.BIN"), "rb").read()
-        t_comp = open(os.path.join(BBDATA, f"TRIGC{lid}.BIN"), "rb").read()
-        full_classic = [ts_f[k * 64:(k + 1) * 64] for k in range(256)]
-        exact_map = {}
-        for a, b in zip(m_comp, m_orig):
-            exact_map[a] = b
-        for a, b in zip(r_comp, r_orig):
-            exact_map[a] = b
-        comp_plus = bytearray()
-        prev = -1
-        for k in range(len(ts_c) // 64):
-            cblk = ts_c[k * 64:(k + 1) * 64]
-            if k in exact_map:
-                orig = exact_map[k]
-            else:
-                op_c, b6_c = t_comp[k * 5 + 2], t_comp[k * 5 + 3]
-                cands = [
-                    i for i in range(prev + 1, 256)
-                    if full_classic[i] == cblk and t_orig[i * 10 + 2] == op_c and t_orig[i * 10 + 6] == b6_c
-                ]
-                if not cands:
-                    cands = [
-                        i for i in (15, 241, 245, 246)
-                        if full_classic[i] == cblk and t_orig[i * 10 + 2] == op_c and t_orig[i * 10 + 6] == b6_c
-                    ]
-                assert cands, f"TILESETP{lid}: no match for compact tile {k}"
-                orig = cands[0]
-            comp_plus += full_plus[orig]
-            if orig > prev:
-                prev = orig
-
+        assert len(ts_c) % 64 == 0
+        lut = injective_palette_lut(src_pal, ck_pal, used_mode0_pens(ts_c))
+        comp_plus = remap_mode0_bytes(ts_c, lut)
         out_p = os.path.join(OUT_DIR, f"TILESETP{lid}.BIN")
-        open(out_p, "wb").write(bytes(comp_plus))
-        print("TILESETP%d: %d tiles (%d B)" % (lid, len(ts_c) // 64, len(comp_plus)))
-
+        open(out_p, "wb").write(comp_plus)
+        print("TILESETP%d: %d tiles (%d B), TILESETC editat + paleta CK1" % (
+            lid, len(ts_c) // 64, len(comp_plus)))
     return level_bg_pals
-
 
 def build_players_and_extra_plus(spr_frames, mag_pal12):
     player_lut = list(range(16))
@@ -469,26 +506,26 @@ def build_players_and_extra_plus(spr_frames, mag_pal12):
     #   +128 BALLOON (16x28 = 224 B) des de SPRITE.SQV[103]
     #   +352 UMBRELLA (16x32 = 256 B) des de SPRITE.SQV[107] (37px DOS escalats netament a 16px Mode-0)
     #   +608 BUBBLE (16x16 = 128 B) petita bombolla d'aigua 8x8 centrada
-    ts0 = open(os.path.join(OUT_DIR, "TILESETP0.BIN"), "rb").read()
-    # Tile 19 a TILESETP0.BIN: busca index compacte del tile original 19 a TILESETC0
+    # Tile 19 de l'art editat CPC 6128 (tileset_edit.png), remapat amb la
+    # mateixa LUT que TILESETP0 (pens classics -> pens CK1).
     ts_c0 = open(os.path.join(BBDATA, "TILESETC0.BIN"), "rb").read()
-    ts_f0 = open(os.path.join(BBDATA, "TILESET0.BIN"), "rb").read()
-    orig19_blk = ts_f0[19 * 64:20 * 64]
-    # Nota: en classic build, tile 19 pot estar a TILESET0 idx 19 directament; agafem-lo de tileset_dos.png[19]!
-    im_dos0 = Image.open(os.path.join(GRAPHICS_EDIT, LEVEL_FOLDERS[0], "tileset_dos.png"))
-    im_m0_0 = convert_tileset(im_dos0, 0)
-    px_m0_0 = list(im_m0_0.getdata())
-    box_grid = [[px_m0_0[((19 // 16) * 16 + y) * 128 + (19 % 16) * 8 + x] & 0x0F for x in range(8)] + [0] * 8 for y in range(16)]
-    # La caixa volant DOS es 16 px DOS = 8 px Mode 0? Wait: a DOS la caixa fa 16x16 DOS -> 8 px Mode 0?
-    # NO: TILESET0 es 16x16 px Mode 0 (cada tile te 8 px Mode 0 x 16 = 4 B/fila)! Per tant tile 19 fa 8 px x 16!
-    # En Mode 0, una caixa es 16 px DOS = 8 px Mode 0 d'ample, centrats (o x=0..7) dins 16 px del sprite HW.
+    src_pal0 = load_palette_json_rgb4(
+        os.path.join(GRAPHICS_EDIT, LEVEL_FOLDERS[0], "palette.json"))
+    tile_lut0 = injective_palette_lut(src_pal0, mag_pal12, used_mode0_pens(ts_c0))
+    im_t0 = Image.open(os.path.join(GRAPHICS_EDIT, LEVEL_FOLDERS[0], "edit", "tileset_edit.png")).convert("RGB")
     box_grid = []
     tx19 = (19 % 16) * 8
     ty19 = (19 // 16) * 16
     for y in range(16):
-        row = [px_m0_0[(ty19 + y) * 128 + tx19 + x] & 0x0F for x in range(8)]
-        # A les sprites HW, color 0 es transparent: si la caixa te 0 intern el deixem 11 (#111 negre solid) a les vores!
-        row = [11 if v == 0 else v for v in row] + [0] * 8
+        row = []
+        for x in range(8):
+            rgb4 = tuple(v >> 4 for v in im_t0.getpixel((tx19 + x, ty19 + y)))
+            pen = min(range(16), key=lambda p: _rgb12_dist2(rgb4, src_pal0[p]))
+            v = tile_lut0[pen]
+            # A les sprites HW el pen 0 es transparent: si la caixa te 0
+            # intern el deixem 11 (negre solid) a les vores.
+            row.append(11 if v == 0 else v)
+        row += [0] * 8
         box_grid.append(row)
     box_bytes = pack_nibble_box(box_grid)
     assert len(box_bytes) == 128

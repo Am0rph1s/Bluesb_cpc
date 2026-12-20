@@ -78,11 +78,33 @@ GAME_FRAMES_JAKE = [
     ("swim_vert", 49), ("swim_floor", 45),
     ("dazed1", 27), ("dazed2", 28), ("dazed3", 29),
 ]
-ELWOOD_SWIM_SET = {95, 96, 97, 98, 99}
-ELWOOD_FLOAT_IDX = 89
+# Mateixos indexos DOS que la versio CPC 6128 (generate_cpc_elwood_dos.py):
+# no tots son +50 de Jake (dansa i girs de tuberia difereixen).
 GAME_FRAMES_ELWOOD = [
-    (name, idx + 50 if idx < 50 else idx) for name, idx in GAME_FRAMES_JAKE
+    ("idle", 51), ("walk1", 52), ("walk2", 50), ("walk3", 53),
+    ("jump", 57), ("ladder_back", 58),
+    ("crouch1", 54), ("crouch2", 55), ("crouch3", 56),
+    ("ladder1", 59), ("dance1", 86), ("dance2", 88),
+    ("crate_walk1", 63), ("crate_walk2", 64), ("crate_walk3", 65),
+    ("crate_walk4", 66), ("crate_walk5", 67),
+    ("pipe_spin1", 90), ("pipe_spin2", 92), ("pipe_spin3", 94),
+    ("carry_float", 89),
+    ("swim_idle", 98), ("swim_stroke1", 96), ("swim_stroke2", 97),
+    ("swim_vert", 99), ("swim_floor", 95),
+    ("dazed1", 77), ("dazed2", 78), ("dazed3", 79),
 ]
+# Art final polit d'Elwood (mateix full 96x150 que graphics_edit/player_elwood/elwood.png).
+# Es mapeja directament a pens bloquejats de la paleta de sprites Plus:
+# negre 11, blau fosc 4, pell/rosa 7, blanc 15 (0 = transparent a les sprites HW).
+ELWOOD_SHEET_PNG = os.path.join(
+    GRAPHICS_EDIT, "player_elwood", "edit", "elwood_editat.png")
+ELWOOD_SHEET_PENS = {
+    (0, 0, 0, 0): 0,
+    (0, 0, 0, 255): 11,
+    (0, 0, 128, 255): 4,
+    (255, 128, 128, 255): 7,
+    (255, 255, 255, 255): 15,
+}
 
 LEVEL_FOLDERS = [
     "level1_magasin",
@@ -346,6 +368,185 @@ def pack_player_nibble_frame(frames, idx, is_swim=False, is_float=False):
     return pack_nibble_box(box)
 
 
+def pack_player_smart_frame(frames, idx, is_swim=False, is_float=False):
+    """Conversio DOS 15 colors amb compressio vertical intel.ligent per a sprites
+    alts (h > 30, com Elwood): preserva el barret/mans superiors, protegeix la
+    zona de la cara (r < 12) i mante els peus ancorats a la fila 29."""
+    w, h, px = frames[idx]
+    ys = [y for y in range(h) for x in range(w) if px[y][x] != 0]
+    y0, y1 = (min(ys), max(ys)) if ys else (0, h - 1)
+    rows = [list(px[y]) for y in range(y0, y1 + 1)]
+    while len(rows) > 30:
+        best_r, best_cost = None, 10 ** 9
+        rh = len(rows)
+        for r in range(2, rh - 2):
+            diff = sum((rows[r][x] != rows[r - 1][x]) + (rows[r][x] != rows[r + 1][x]) for x in range(w))
+            if r < 12:
+                diff += 30
+            if diff < best_cost:
+                best_cost, best_r = diff, r
+        rows.pop(best_r)
+
+    rh = len(rows)
+    if is_swim:
+        y_shift = (30 - rh) // 2
+    elif is_float:
+        y_shift = 0
+    else:
+        y_shift = 30 - rh
+
+    xs = [x for r in rows for x in range(w) if r[x] != 0]
+    min_x, max_x = (min(xs), max(xs)) if xs else (0, 0)
+    bw = max_x - min_x + 1 if xs else 0
+    x_shift = (16 - ((w + 1) // 2)) // 2
+
+    box = [[0] * 16 for _ in range(30)]
+    for y in range(rh):
+        oy = y + y_shift
+        if 0 <= oy < 30:
+            for xm in range(16):
+                if bw > 32 and is_swim:
+                    xdos0 = min_x + (xm * bw) // 16
+                    xdos1 = min_x + ((xm * 2 + 1) * bw) // 32
+                else:
+                    xdos0 = (xm - x_shift) * 2
+                    xdos1 = xdos0 + 1
+                p0 = rows[y][xdos0] if 0 <= xdos0 < w else 0
+                p1 = rows[y][xdos1] if 0 <= xdos1 < w else 0
+                box[oy][xm] = pick_dos_spr_pixel(p0, p1)
+    return box
+
+
+_ELWOOD_HEX = {
+    ".": 0, "4": 4, "5": 5, "6": 6, "7": 7, "8": 8, "B": 11, "C": 12, "F": 15,
+}
+
+# Cap canonic d'Elwood (11x7), basat en walk1/2/3 amb ulleres fosques definides
+# i patilla/orella neta sense pixels negres flotants a la galta.
+ELWOOD_HEAD_CANON = (
+    "..44...",
+    ".4BB4..",
+    ".44B4..",
+    "4B44B..",
+    "BBB44..",
+    ".7BB44.",
+    ".7BBBB.",
+    ".74757.",
+    ".7B557.",
+    ".7455..",
+    ".775C..",
+)
+
+# Cara canonica per als frames amb el brac aixecat (crate_walk / carry_float)
+ELWOOD_FACE_CARRY = (
+    "BB44.",
+    "BBBB.",
+    "4757.",
+    "B557.",
+    "455..",
+    "75C..",
+)
+
+# Cara canonica dreta (6x5, equivalent a ELWOOD_HEAD_CANON files 5..10 cols 1..5)
+# per a crouch, pipe_spin i swim.
+ELWOOD_FACE_RIGHT = (
+    "7BB44",
+    "7BBBB",
+    "74757",
+    "7B557",
+    "7455.",
+    "775C.",
+)
+
+# Variant compacta de 4 columnes per a 25:swim_floor (enganxada a la vora dreta x=12..15)
+ELWOOD_FACE_RIGHT_4 = (
+    "7BB4",
+    "7BBB",
+    "4757",
+    "B557",
+    "455.",
+    "75C.",
+)
+
+
+def _stamp_pattern(box, pattern, x0, y0, flip=False, vflip=False, skip_transparent=False):
+    rows_pat = pattern[::-1] if vflip else pattern
+    for dy, row_pat in enumerate(rows_pat):
+        row_s = row_pat[::-1] if flip else row_pat
+        y = y0 + dy
+        if 0 <= y < 30:
+            for dx, ch in enumerate(row_s):
+                if skip_transparent and ch == ".":
+                    continue
+                x = x0 + dx
+                if 0 <= x < 16:
+                    box[y][x] = _ELWOOD_HEX[ch]
+
+
+def unify_elwood_face(fi, box):
+    """Unifica el cap/cara d'Elwood en tots els frames de perfil, ajupit,
+    tuberia, carga i natacio per garantir coherencia total en animacio."""
+    if fi in (0, 1, 2, 3):
+        _stamp_pattern(box, ELWOOD_HEAD_CANON, 6, 0)
+    elif fi == 4:
+        _stamp_pattern(box, ELWOOD_HEAD_CANON, 5, 0)
+    elif fi == 10:
+        _stamp_pattern(box, ELWOOD_HEAD_CANON, 5, 0, flip=True)
+    elif fi == 11:
+        _stamp_pattern(box, ELWOOD_HEAD_CANON, 5, 1)
+    elif fi in (12, 13):
+        _stamp_pattern(box, ELWOOD_FACE_CARRY, 8, 4)
+    elif fi in (14, 15):
+        _stamp_pattern(box, ELWOOD_FACE_CARRY, 8, 5)
+    elif fi == 16:
+        _stamp_pattern(box, ELWOOD_FACE_CARRY, 7, 7)
+    elif fi == 20:
+        _stamp_pattern(box, ELWOOD_FACE_CARRY, 7, 6)
+    elif fi == 6:
+        _stamp_pattern(box, ELWOOD_FACE_RIGHT, 8, 18, skip_transparent=True)
+    elif fi in (7, 8):
+        _stamp_pattern(box, ELWOOD_FACE_RIGHT, 9, 22, skip_transparent=True)
+    elif fi == 17:
+        _stamp_pattern(box, ELWOOD_FACE_RIGHT, 9, 8, skip_transparent=True)
+    elif fi == 18:
+        _stamp_pattern(box, ELWOOD_FACE_RIGHT, 4, 16, flip=True, vflip=True, skip_transparent=True)
+    elif fi == 19:
+        _stamp_pattern(box, ELWOOD_FACE_RIGHT, 3, 5, skip_transparent=True)
+    elif fi == 21:
+        _stamp_pattern(box, ELWOOD_FACE_RIGHT, 11, 5, skip_transparent=True)
+    elif fi == 22:
+        _stamp_pattern(box, ELWOOD_FACE_RIGHT, 11, 8, skip_transparent=True)
+    elif fi == 24:
+        _stamp_pattern(box, ELWOOD_FACE_RIGHT, 10, 7, skip_transparent=True)
+    elif fi == 25:
+        _stamp_pattern(box, ELWOOD_FACE_RIGHT_4, 12, 9, skip_transparent=True)
+    return box
+
+
+def pack_player_rgba_sheet(path, nframes, color_to_pen):
+    """Empaqueta un full RGBA 6x5 de cel.les 16x30 a frames nibble 16x30
+    (8 B/fila = 240 B/frame, igual que pack_player_nibble_frame)."""
+    im = Image.open(path).convert("RGBA")
+    assert im.size == (96, 150), im.size
+    px = im.load()
+    out = bytearray()
+    for fi in range(nframes):
+        gx = (fi % 6) * 16
+        gy = (fi // 6) * 30
+        for y in range(30):
+            for xb in range(8):
+                x = gx + xb * 2
+                c0 = px[x, gy + y]
+                c1 = px[x + 1, gy + y]
+                assert c0 in color_to_pen, (path, fi, y, x, c0)
+                assert c1 in color_to_pen, (path, fi, y, x + 1, c1)
+                p0 = color_to_pen[c0]
+                p1 = color_to_pen[c1]
+                out.append((p0 << 4) | p1)
+    assert len(out) == nframes * 240, len(out)
+    return bytes(out)
+
+
 def build_front_plus(spr_frames):
     # 1. SPLASH_P: art editat de la versio CPC 6128 (credits TITUS 1991 /
     #    CPC 6128 PORT BY XEVIMET4L 2026) remapat a la paleta 12-bit DOS de PRES.SQZ.
@@ -490,14 +691,21 @@ def build_players_and_extra_plus(spr_frames, mag_pal12):
     assert all(p == 0 or p in LOCKED_SPR_PENS for b in jake_bytes for p in ((b >> 4) & 0xF, b & 0xF))
     open(os.path.join(OUT_DIR, "JAKE_P.BIN"), "wb").write(jake_bytes)
 
-    # Elwood (29 frames x 240 B = 6960 B)
+    # Elwood (29 frames x 240 B = 6960 B): conversio DOS 15 colors (estil Jake)
+    # amb smart-fit vertical per als frames h=31..35 (sense retallar barret/mans)
+    # i unificacio canonica de cap/cara als frames de perfil i carga.
     elwood = bytearray()
-    for _, idx in GAME_FRAMES_ELWOOD:
-        elwood += pack_player_nibble_frame(
-            spr_frames, idx, is_swim=(idx in ELWOOD_SWIM_SET), is_float=(idx == ELWOOD_FLOAT_IDX)
+    for fi, (_, idx) in enumerate(GAME_FRAMES_ELWOOD):
+        box = pack_player_smart_frame(
+            spr_frames, idx, is_swim=(idx in (95, 96, 97, 98, 99)), is_float=(idx == 89)
         )
-    assert len(elwood) == len(GAME_FRAMES_ELWOOD) * 240
-    elwood_bytes = remap_nibble_bytes(elwood, player_lut)
+        for y in range(30):
+            for x in range(16):
+                box[y][x] = player_lut[box[y][x]]
+        unify_elwood_face(fi, box)
+        elwood += pack_nibble_box(box)
+    elwood_bytes = bytes(elwood)
+    assert len(elwood_bytes) == len(GAME_FRAMES_ELWOOD) * 240
     assert all(p == 0 or p in LOCKED_SPR_PENS for b in elwood_bytes for p in ((b >> 4) & 0xF, b & 0xF))
     open(os.path.join(OUT_DIR, "ELWOOD_P.BIN"), "wb").write(elwood_bytes)
 

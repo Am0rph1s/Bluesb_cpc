@@ -473,7 +473,7 @@ def build_bank_equ(resident_map):
     # Llavor: en la 1a iteracio el mapa resident encara no te _hud_try_copy
     # (el HUD es construeix ABANS del resident). Placeholder perque l'enllac
     # no peti; la 2a iteracio ja hi posa l'adreca bona (mateixa mida de codi).
-    for name in ("_hud_try_copy",):
+    for name in ("_hud_try_copy", "_g_sfx_req", "_g_sfx_tbl"):
         if name not in syms:
             lines.append(".globl %s" % name)
             lines.append("%s = 0x0000" % name)
@@ -1118,6 +1118,11 @@ def akg_convert(src_path, mod, force):
     sys.path.insert(0, os.path.join(PROJ, "tools"))
     import akg_rasm2sdas
     text = open(os.path.join(PROJ, src_path), "rb").read().decode("latin1")
+    if mod == "player_akg":
+        sfx_anchor = ";Plays the sound effects, if desired.\n"
+        text_lf = text.replace("\r\n", "\n")
+        assert text_lf.count(sfx_anchor) == 1, "PLY_AKG_Play SFX marker not found"
+        text = text_lf.replace(sfx_anchor, sfx_anchor + "        call #7F5E\n", 1)
     out, asserts, decisions = akg_rasm2sdas.convert(text, module=mod)
     old = None
     try:
@@ -1273,7 +1278,7 @@ def build_music(force):
     # Escriuen a VRAM => han de viure a la RAM 1 i cridar-se amb 0xC0. Com que
     # son comuns a tots els nivells, van a MUSBANK (0x4C10, despres del player)
     # i no al bloc de codi del nivell.
-    hb_base, hb_data = 0x4C01, 0x4FCB
+    hb_base, hb_data = 0x4C05, 0x4FCB
     hb_src = os.path.join(PROJ, "src", "hud_bank.c")
     hb_rel = os.path.join(obj, "hud_bank.rel")
     hb_headers = [os.path.join(PROJ, n) for n in
@@ -1320,9 +1325,52 @@ def build_music(force):
     if not os.path.exists(ext_hud) or open(ext_hud).read() != ext_hud_txt:
         open(ext_hud, "w").write(ext_hud_txt)
 
-    # MUSBANK = player + HUD/GAMEOVER + pad fins slot + intro + pad fins 0x1D00 + LVLCHS (862 B).
+    # MUSBANK = player + HUD/GAMEOVER + pad fins slot + intro + pad fins 0x1D00 + LVLCHS (862 B) + sfx_classic (162 B).
     LVLCHS_MB_OFF = 0x1D00
     LVLCHS_LEN = 862
+    SFX_TAIL_LEN = 162
+    # --- Motor SFX 50 Hz (C1:0x7F5E..0x7FFF, 162 B) ---
+    akg_lst = os.path.join(obj, "player_akg.lst")
+    akg_smc = {}
+    for line in open(akg_lst, encoding="latin1"):
+        m_smc = re.match(r"^\s*([0-9A-Fa-f]{4,8})\s+.*?\b(PLY_AKG_PSGReg(?:45|6_8|9_10)_Instr):", line)
+        if m_smc:
+            akg_smc[m_smc.group(2)] = MUS_PLAYER_BASE + int(m_smc.group(1), 16)
+    for k in ("PLY_AKG_PSGReg45_Instr", "PLY_AKG_PSGReg6_8_Instr", "PLY_AKG_PSGReg9_10_Instr"):
+        assert k in akg_smc, "Falta %s a %s" % (k, akg_lst)
+    sfx_equ_lines = [
+        "    .module sfx_akg_equ",
+        "    .globl AKG_REG45, AKG_REG6, AKG_REG8, AKG_REG9, AKG_REG10",
+        "AKG_REG45 = 0x%04X" % (akg_smc["PLY_AKG_PSGReg45_Instr"] + 1),
+        "AKG_REG6  = 0x%04X" % (akg_smc["PLY_AKG_PSGReg6_8_Instr"] + 1),
+        "AKG_REG8  = 0x%04X" % (akg_smc["PLY_AKG_PSGReg6_8_Instr"] + 2),
+        "AKG_REG9  = 0x%04X" % (akg_smc["PLY_AKG_PSGReg9_10_Instr"] + 1),
+        "AKG_REG10 = 0x%04X" % (akg_smc["PLY_AKG_PSGReg9_10_Instr"] + 2),
+    ]
+    sfx_equ_s = os.path.join(obj, "sfx_akg_equ.s")
+    sfx_equ_txt = "\n".join(sfx_equ_lines) + "\n"
+    if not os.path.exists(sfx_equ_s) or open(sfx_equ_s, encoding="latin1").read() != sfx_equ_txt:
+        open(sfx_equ_s, "w", encoding="latin1").write(sfx_equ_txt)
+    sfx_equ_rel = os.path.join(obj, "sfx_akg_equ.rel")
+    run([SDASZ80, "-plosgff", sfx_equ_rel, sfx_equ_s])
+    sfx_src = os.path.join(PROJ, "engine", "sfx_classic.s")
+    sfx_rel = os.path.join(obj, "sfx_classic.rel")
+    if force or is_stale(sfx_rel, [sfx_src]):
+        run([SDASZ80, "-plosgff", sfx_rel, sfx_src])
+        mark_fresh(sfx_rel, [sfx_src])
+    sfx_ihx = os.path.join(obj, "sfx_classic.ihx")
+    run([SDCC, "-mz80", "--no-std-crt0", "--code-loc", "0x7F5E", "--data-loc", "0x8000",
+         sfx_rel, sfx_equ_rel, equ_rel, "-o", sfx_ihx])
+    sfx_map = os.path.join(obj, "sfx_classic.map")
+    sfx_cs, sfx_cl = map_area(sfx_map, "CODE")
+    assert sfx_cl <= SFX_TAIL_LEN, "sfx_classic.s massa gran: %d B > %d B!" % (sfx_cl, SFX_TAIL_LEN)
+    sfx_bin = os.path.join(obj, "sfx_classic.bin")
+    convert_ihx(sfx_ihx, sfx_bin, start_addr=0x7F5E, max_length=sfx_cl)
+    sfx_data = open(sfx_bin, "rb").read()
+    assert len(sfx_data) <= SFX_TAIL_LEN, (len(sfx_data), SFX_TAIL_LEN)
+    sfx_padded = sfx_data + bytes(SFX_TAIL_LEN - len(sfx_data))
+    print("SFX_CLASSIC: %d B / %d B (0x7F5E..0x%04X)" % (len(sfx_data), SFX_TAIL_LEN, 0x7F5E + len(sfx_data)))
+
     mbin = os.path.join(obj, "MUSBANK.BIN")
     pdata = open(pbin, "rb").read()
     idata = open(songs["intro"][0], "rb").read()
@@ -1336,9 +1384,11 @@ def build_music(force):
     old_tail = bytes(LVLCHS_LEN)
     if os.path.exists(mbin):
         old_mb = open(mbin, "rb").read()
-        if len(old_mb) == LVLCHS_MB_OFF + LVLCHS_LEN:
+        if len(old_mb) == LVLCHS_MB_OFF + LVLCHS_LEN + SFX_TAIL_LEN:
+            old_tail = old_mb[LVLCHS_MB_OFF:LVLCHS_MB_OFF + LVLCHS_LEN]
+        elif len(old_mb) == LVLCHS_MB_OFF + LVLCHS_LEN:
             old_tail = old_mb[LVLCHS_MB_OFF:]
-    open(mbin, "wb").write(mb_prefix + old_tail)
+    open(mbin, "wb").write(mb_prefix + old_tail + sfx_padded)
     # MUSMAIN = imatge C1 variable de cada nivell (canco + HUD + GAMEOVER +
     # portes + restore). El codi i els frames els afegeix build_level_packages.
     mainbin = build_c1_pre(0, songs["main"][0])
@@ -2122,7 +2172,7 @@ def package(starter_path, starter_start, game_path):
     obj_dir = os.path.join(PROJ, "obj")
     mbin_path = os.path.join(obj_dir, "MUSBANK.BIN")
     mbin_data = bytearray(open(mbin_path, "rb").read())
-    assert len(mbin_data) == LVLCHS_MB_OFF + len(lvl_payload), (len(mbin_data), LVLCHS_MB_OFF + len(lvl_payload))
+    assert len(mbin_data) == LVLCHS_MB_OFF + len(lvl_payload) + 162, (len(mbin_data), LVLCHS_MB_OFF + len(lvl_payload) + 162)
     mbin_data[LVLCHS_MB_OFF:LVLCHS_MB_OFF + len(lvl_payload)] = lvl_payload
     open(mbin_path, "wb").write(bytes(mbin_data))
 

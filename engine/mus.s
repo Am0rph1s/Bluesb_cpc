@@ -33,6 +33,14 @@ _mus_init::
     ld      a, #0xC1
     call    _bank_set             ;; A = prev
     push    af
+    ld      a, (0x7C00)
+    cp      #'L'
+    jr      z, mi_copied$
+    ld      hl, #0x5D00
+    ld      de, #0x7C00
+    ld      bc, #1024
+    ldir                          ;; copia LVLCHS (862 B) + sfx_classic (162 B)
+mi_copied$:
     ld      hl, #0x5000           ;; MUS_SONG_SLOT (cf. mus.h/build.py)
     xor     a                     ;; subsongo 0
     call    _akg_init
@@ -81,6 +89,7 @@ _mus_stop::
     di
     xor     a
     ld      (_g_mus_ready), a     ;; evita Play sobre canco/player descarregat
+    ld      (_g_sfx_req), a       ;; descarta peticio SFX pendent
     push    af
     push    bc
     push    de
@@ -90,6 +99,11 @@ _mus_stop::
     ld      a, #0xC1
     call    _bank_set             ;; A = prev
     push    af
+    ld      a, (0x7C00)
+    cp      #'L'
+    jr      nz, ms_no_sfx$
+    call    0x7F60                ;; sfx_stop a C1:0x7F60
+ms_no_sfx$:
     call    _akg_stop
     pop     af
     call    _bank_restore
@@ -148,3 +162,25 @@ mlc_loop$:
     pop     af                    ;; prev_bank
     call    _bank_restore         ;; restaura _g_bank i port 0x7F00
     jp      _mus_init             ;; init song_intro @ C1:0x5000, _g_mus_ready=1, EI
+
+;; Taula compacta d'11 SFX DOS 1:1 (llegida per C1:0x7F5E dins mus_play)
+_g_sfx_tbl::
+    .db sfx0$ - sfx_base$, sfx1$ - sfx_base$, sfx2$ - sfx_base$, sfx3$ - sfx_base$
+    .db sfx4$ - sfx_base$, sfx5$ - sfx_base$, sfx6$ - sfx_base$, sfx7$ - sfx_base$
+    .db sfx8$ - sfx_base$, sfx9$ - sfx_base$, sfx10$ - sfx_base$
+sfx_base$:
+sfx0$: .db 0, 0xF5, 120, 0xF0, 0                              ;; SFX_JUMP
+sfx1$: .db 0, 0xF5, 155, 0xF0, 0xC4, 80, 0xF6, 0              ;; SFX_SPRING
+sfx2$: .db 18, 0xF4, 110, 28, 0                               ;; SFX_BONK
+sfx3$: .db 0, 0xF1, 71, 0, 0xF2, 47, 0, 0xA1, 37, 0, 0        ;; SFX_GRAB
+sfx4$: .db 8, 0xF5, 42, 18, 0                                 ;; SFX_THROW
+sfx5$: .db 0, 0xF2, 31, 0, 0xF4, 23, 0, 0x92, 23, 0, 0        ;; SFX_VINYL
+sfx6$: .db 0, 0xF2, 95, 0, 0xF2, 112, 0, 0xE2, 134, 0, 0xA2, 159, 0, 0 ;; SFX_BAD
+sfx7$: .db 24, 0xF5, 150, 16, 0xA4, 220, 6, 0                 ;; SFX_HURT
+sfx8$: .db 0, 0xF3, 60, 0, 0xF3, 47, 0, 0xF3, 40, 0, 0xF4, 30, 0, 0 ;; SFX_POWERUP
+sfx9$: .db 0, 0xF3, 60, 0, 0xF3, 47, 0, 0xF3, 40, 0, 0xF5, 30, 0, 0xF3, 40, 0, 0xF5, 30, 0, 0 ;; SFX_COMPLETE
+sfx10$: .db 0, 0xF2, 90, 0, 0xC2, 140, 0, 0xE2, 65, 0, 0      ;; SFX_DOOR
+
+    .area _DATA
+_g_sfx_req::
+    .db 0

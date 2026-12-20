@@ -316,6 +316,7 @@ static void check_doors(void) {
             u8 dc = d->dst_col;
             u8 dr = d->dst_row;
             bank_restore(prev);
+            sfx_play(SFX_DOOR);
             enter_door(dc, dr);
             return;
         }
@@ -860,11 +861,13 @@ static void player_physics_step(i16 belt_push, u8 climbing, u8 jump, u8 crouch) 
                         s_dazed_timer = 24;
                         s_vy = 0;
                         s_vx = 0;
+                        sfx_play(SFX_BONK);
                         if (s_carry_kind == 1 && !s_carry_state) carry_abort();
                     } else {
                         s_vy = (s_carry_kind == 1 && !s_carry_state) ? -72 : JUMP_VY;
                         s_on_ground = 0;
                         s_ground_elevator = -1;
+                        sfx_play((di == 10) ? SFX_SPRING : SFX_JUMP);
                     }
                 }
                 if (s_carry_kind == 8 && s_vy > 8) s_vy = 8;
@@ -1044,7 +1047,7 @@ static u8 load_level_file(u8 lvl, u8 typ) {
     typ_stride = (typ == 0) ? 0 : ((typ == 1) ? 56 : 96);
     prev = bank_set(0xC1);
     if (*(const u8*)0x7C00u != 'L') {
-        cpct_memcpy((void*)0x7C00u, (const void*)0x5D00u, LVLCHS_LEN);
+        cpct_memcpy((void*)0x7C00u, (const void*)0x5D00u, 1024u);
     }
     e = (const u8*)(0x7C00u + 4u + (u16)(lvl * 3u + typ) * 5u);
     n = e[2];
@@ -1359,6 +1362,7 @@ void main(void) {
             if (enemy_check_player_hit(s_ps_px, s_ps_py, s_mn_crouch)) {
                 if (g_hearts_count > 0) g_hearts_count--;
                 s_invuln_timer = 75; // 1:1 DOS blinking_counter = 75
+                sfx_play(SFX_HURT);
                 if (s_carry_kind) carry_abort();
                 if (g_hearts_count == 0) {
                     s_dying_timer = 64; // 1:1 DOS death dance (~1.3s a 50Hz)

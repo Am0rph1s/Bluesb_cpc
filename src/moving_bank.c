@@ -15,6 +15,7 @@
 #include "sprite.h"
 #include "level_pkg.h"
 #include "level_params.h"
+#include "mus.h"
 
 #define MAP_PTR  ((const u8*)0x4000)
 #define MAP_MUT  ((u8*)0x4000)
@@ -696,6 +697,7 @@ static void b5_check_bonus_triggers(u8 col, u8 row, u8 crouch) {
     if (e->exit_flag) {
         if (g_has_instrument != (LEVEL_ID + 1) || g_level_complete) return;
         g_level_complete = 1;
+        sfx_play(SFX_COMPLETE);
         if (s_carry_kind) carry_abort();
     }
     b5_set_tile(col, row, e->bg_tile);
@@ -711,14 +713,28 @@ static void b5_check_bonus_triggers(u8 col, u8 row, u8 crouch) {
         u8 v = (u8)(g_vinyls_count + e->add_vinyls);
         if (v >= 100) { v = (u8)(v - 100); if (g_hearts_count < 5) g_hearts_count++; }
         g_vinyls_count = v;
+        sfx_play(SFX_VINYL);
     }
     if (e->sub_vinyls) {
         g_vinyls_count = (g_vinyls_count > e->sub_vinyls) ? (u8)(g_vinyls_count - e->sub_vinyls) : 0;
+        sfx_play(SFX_BAD);
     }
-    if (e->add_heart && g_hearts_count < 5) g_hearts_count++;
-    if (e->add_life && g_lives_count < 99) g_lives_count++;
-    if (e->instrument && !g_has_instrument) g_has_instrument = e->instrument;
-    if (e->special_anim == 21) s_dance_timer = 52;
+    if (e->add_heart && g_hearts_count < 5) {
+        g_hearts_count++;
+        sfx_play(SFX_POWERUP);
+    }
+    if (e->add_life && g_lives_count < 99) {
+        g_lives_count++;
+        sfx_play(SFX_POWERUP);
+    }
+    if (e->instrument && !g_has_instrument) {
+        g_has_instrument = e->instrument;
+        sfx_play(SFX_POWERUP);
+    }
+    if (e->special_anim == 21) {
+        s_dance_timer = 52;
+        sfx_play(SFX_BAD);
+    }
 }
 
 #if LEVEL_SWITCH_COUNT > 0
@@ -962,6 +978,7 @@ void moving_bank_update(void) {
             s_carry_y = (i16)(s_py8 - 5 * SUB);
             s_carry_vx = (g_face == 0) ? 64 : -64;
             s_carry_state = 1;
+            sfx_play(SFX_THROW);
 #if LEVEL_HAS_BALLOON
         } else if (s_carry_kind == 2) {
             if (!s_carry_state) {
@@ -982,6 +999,7 @@ void moving_bank_update(void) {
                 b5_world_reset_tile(col, cr);
                 s_carry_kind = 1; s_carry_state = 0;
                 s_anim_idx = 0; s_anim_timer = 0;
+                sfx_play(SFX_GRAB);
             }
         }
     }
@@ -1060,6 +1078,7 @@ void moving_bank_update(void) {
                     s_vy = -96;
                     s_on_ground = 0;
                     g_on_ice = 0;
+                    sfx_play(SFX_JUMP);
                 }
             }
         }
@@ -1121,6 +1140,7 @@ void moving_bank_update(void) {
                     s_vy = -120;
                     s_on_ground = 0;
                     climbing = 0;
+                    sfx_play(SFX_SPRING);
                 }
             }
         }
@@ -1153,6 +1173,7 @@ void moving_bank_update(void) {
                 s_vy = -144;
                 s_on_ground = 0;
                 climbing = 0;
+                sfx_play(SFX_SPRING);
             }
         } else if (op == 6) {
             if (s_pipe_st == 0) {

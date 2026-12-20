@@ -111,7 +111,7 @@ def build_musbank_ddn(ddn_dir, flash_entries):
     (0x1D00..0x1D00+862) amb descriptors Dandanator (slot, off_lo, off_hi, 0)."""
     obj = os.path.join(PROJ, "obj")
     orig = open(os.path.join(obj, "MUSBANK.BIN"), "rb").read()
-    assert len(orig) == LVLCHS_MB_OFF + LVLCHS_LEN, len(orig)
+    assert len(orig) == LVLCHS_MB_OFF + LVLCHS_LEN + 162, len(orig)
 
     lvl_payload = bytearray(b"LV\x01\x06")
     lvl_pool = bytearray(6 * (56 + 40 + 32))

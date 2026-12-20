@@ -502,6 +502,25 @@ def unify_elwood_face(fi, box):
         _stamp_pattern(box, ELWOOD_FACE_CARRY, 7, 7)
     elif fi == 20:
         _stamp_pattern(box, ELWOOD_FACE_CARRY, 7, 6)
+        _stamp_pattern(box, (
+            "....4B444B......",
+            "....4B4BB44.....",
+            "....4B4BBBB.....",
+            "....4B44757.....",
+            "....4B4B557.....",
+            ".....B4455......",
+            ".....4475C......",
+            ".....4BCC4......",
+            ".....4BCCB4.....",
+            ".....4BCCB4.....",
+            ".....4BCBB4.....",
+            ".....4BCCB4.....",
+            ".....4BCBB4.....",
+            ".....4BBBC4.....",
+            ".....4BBBB4.....",
+            ".....4BBBBB.....",
+            ".....BBBCBB.....",
+        ), 0, 5)
     elif fi == 6:
         _stamp_pattern(box, ELWOOD_FACE_RIGHT, 8, 18, skip_transparent=True)
     elif fi in (7, 8):
@@ -1162,7 +1181,7 @@ def build_hud_plus(spr_frames):
                 pen = 0
             elif 15 in (p0, p1) and 1 < y < 9 and 0 < xm < 6:
                 pen = 6
-            elif 5 in (p0, p1):
+            elif 5 in (p0, p1) and 0 < xm < 6:
                 pen = 13
             elif 7 in (p0, p1):
                 pen = 9

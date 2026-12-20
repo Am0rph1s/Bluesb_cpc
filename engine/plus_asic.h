@@ -19,6 +19,19 @@
 #define ROM_SLOT_TILES_BASE  7
 #define ROM_SLOT_ENEMI_BASE  13
 #define ROM_SLOT_BANK5_BASE  19
+#define ROM_SLOT_SFX         29
+
+#define SFX_JUMP     0
+#define SFX_SPRING   1
+#define SFX_BONK     2
+#define SFX_GRAB     3
+#define SFX_THROW    4
+#define SFX_VINYL    5
+#define SFX_BAD      6
+#define SFX_HURT     7
+#define SFX_POWERUP  8
+#define SFX_COMPLETE 9
+#define SFX_DOOR     10
 
 extern u8  g_rom_tiles_slot;
 extern u8  g_rom_enemi_slot;
@@ -67,5 +80,8 @@ void plus_spr_upload_exp(const u8* src_exp);
 void plus_set_scroll(u8 sscr);
 void plus_set_split(u8 line, u16 ssa);
 void plus_set_pri(u8 line);
+void plus_sfx_init(void);
+void plus_sfx_play(u8 id);
+void plus_sfx_stop(void);
 
 #endif

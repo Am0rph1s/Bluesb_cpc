@@ -34,6 +34,7 @@ ROM_SLOT_MUS1 = 6
 ROM_SLOT_TILES_BASE = 7    # 7..12
 ROM_SLOT_ENEMI_BASE = 13   # 13..18
 ROM_SLOT_BANK5_BASE = 19   # 19..24
+ROM_SLOT_SFX = 29          # Slot 29: SFX_P.BIN (taula + llistes DMA ASIC)
 
 # Adreces fixes en Upper ROM (0xC000..0xFFFF)
 ADDR_GAME_IN_SLOT0 = 0x0400  # 0xC400 via Upper ROM slot 0
@@ -123,6 +124,11 @@ def ensure_plus_assets():
         print("[PLUS] Generant assets/plus/* amb gen_plus_assets.py...")
         import gen_plus_assets
         gen_plus_assets.main()
+    sfx_p = os.path.join(PLUS_ASSETS, "SFX_P.BIN")
+    sfx_gen = os.path.join(HERE, "gen_plus_sfx.py")
+    if not os.path.exists(sfx_p) or os.path.getmtime(sfx_gen) > os.path.getmtime(sfx_p):
+        import gen_plus_sfx
+        gen_plus_sfx.main()
 
 
 def write_if_changed(path, text):
@@ -233,6 +239,233 @@ def build_music_rom(force=False):
 
     if force or build.is_stale(ps_gen, [psrc_orig, conv]):
         raw_txt = open(psrc_orig, "rb").read().decode("latin1")
+        # Patch Channel C SFX arbitration (0x7FF0 = frames left, 0x7FF1 = Ch C mixer bits)
+        # strictly for player_akg_rom (Classic DSK PlayerAkg.asm untouched).
+        r45_old = (
+            "        ;Register 4 and 5.\r\n"
+            "        IFNDEF PLY_AKG_Rom\r\n"
+            "dknr3 (void):\r\n"
+            "PLY_AKG_PSGReg45_Instr: ld hl,0\r\n"
+            "        ELSE\r\n"
+            "        ld hl,(PLY_AKG_PSGReg45_Instr)\r\n"
+            "        ENDIF\r\n"
+            "        inc c\r\n"
+            "        out (c),c                       ;#f400 + register.\r\n"
+            "        exx\r\n"
+            "                out (c),0               ;#f600.\r\n"
+            "        exx\r\n"
+            "        out (c),l                       ;#f400 + value.\r\n"
+            "        exx\r\n"
+            "                out (c),c               ;#f680.\r\n"
+            "                out (c),e               ;#f6c0.\r\n"
+            "        exx\r\n"
+            "\r\n"
+            "        inc c\r\n"
+            "        out (c),c                       ;#f400 + register.\r\n"
+            "        exx\r\n"
+            "                out (c),0               ;#f600.\r\n"
+            "        exx\r\n"
+            "        out (c),h                       ;#f400 + value.\r\n"
+            "        exx\r\n"
+            "                out (c),c               ;#f680.\r\n"
+            "                out (c),e               ;#f6c0.\r\n"
+            "        exx"
+        )
+        # Normalize CRLF -> LF for reliable matching across platforms
+        raw_txt = raw_txt.replace("\r\n", "\n")
+        r45_old_lf = r45_old.replace("\r\n", "\n")
+        assert r45_old_lf in raw_txt, "PlayerAkg R45 block not found"
+        r45_new = (
+            "        ;Register 4 and 5 (skip if DMA SFX active on Ch C).\n"
+            "        push af\n"
+            "        ld a,(#7FF0)\n"
+            "        or a\n"
+            "        jr z,PLY_AKG_SendR45\n"
+            "        pop af\n"
+            "        inc c\n"
+            "        inc c\n"
+            "        jr PLY_AKG_AfterR45\n"
+            "PLY_AKG_SendR45:\n"
+            "        pop af\n"
+            + r45_old_lf +
+            "\nPLY_AKG_AfterR45:"
+        )
+        raw_txt = raw_txt.replace(r45_old_lf, r45_new, 1)
+
+        r6_old = (
+            "        ;Register 6.\n"
+            "                        IFDEF PLY_AKG_Use_NoiseRegister         ;CONFIG SPECIFIC\n"
+            "        IFNDEF PLY_AKG_Rom\n"
+            "dknr3 (void):\n"
+            "PLY_AKG_PSGReg6_8_Instr: ld hl,0          ;L is R6, H is R8. Faster to set a 16 bits register than 2 8-bit.\n"
+            "PLY_AKG_PSGReg6 equ PLY_AKG_PSGReg6_8_Instr + 1\n"
+            "PLY_AKG_PSGReg8 equ PLY_AKG_PSGReg6_8_Instr + 2\n"
+            "        ELSE\n"
+            "        ld hl,(PLY_AKG_PSGReg6_8_Instr)\n"
+            "        ENDIF\n"
+            "        inc c\n"
+            "        out (c),c                       ;#f400 + register.\n"
+            "        exx\n"
+            "                out (c),0               ;#f600.\n"
+            "        exx\n"
+            "        out (c),l                       ;#f400 + value.\n"
+            "        exx\n"
+            "                out (c),c               ;#f680.\n"
+            "                out (c),e               ;#f6c0.\n"
+            "        exx"
+        )
+        assert r6_old in raw_txt, "PlayerAkg R6 block not found"
+        r6_new = (
+            "        ;Register 6 (skip if noise DMA SFX active on Ch C).\n"
+            "                        IFDEF PLY_AKG_Use_NoiseRegister         ;CONFIG SPECIFIC\n"
+            "        ld hl,(PLY_AKG_PSGReg6_8_Instr)\n"
+            "        inc c\n"
+            "        push af\n"
+            "        ld a,(#7FF0)\n"
+            "        or a\n"
+            "        jr z,PLY_AKG_SendR6\n"
+            "        ld a,(#7FF1)\n"
+            "        bit 5,a\n"
+            "        jr z,PLY_AKG_SkipR6\n"
+            "PLY_AKG_SendR6:\n"
+            "        pop af\n"
+            "        out (c),c                       ;#f400 + register.\n"
+            "        exx\n"
+            "                out (c),0               ;#f600.\n"
+            "        exx\n"
+            "        out (c),l                       ;#f400 + value.\n"
+            "        exx\n"
+            "                out (c),c               ;#f680.\n"
+            "                out (c),e               ;#f6c0.\n"
+            "        exx\n"
+            "        jr PLY_AKG_AfterR6\n"
+            "PLY_AKG_SkipR6:\n"
+            "        pop af\n"
+            "PLY_AKG_AfterR6:"
+        )
+        raw_txt = raw_txt.replace(r6_old, r6_new, 1)
+
+        r7_old = (
+            "        ;Register 7. The value is A.\n"
+            "        inc c"
+        )
+        assert r7_old in raw_txt, "PlayerAkg R7 block not found"
+        r7_new = (
+            "        ;Register 7. The value is A (arbitrate Ch C bits during DMA SFX).\n"
+            "        inc c\n"
+            "        push hl\n"
+            "        ld l,a\n"
+            "        ld a,(#7FF0)\n"
+            "        or a\n"
+            "        ld a,l\n"
+            "        jr z,PLY_AKG_SendR7\n"
+            "        and #DB\n"
+            "        ld hl,#7FF1\n"
+            "        or (hl)\n"
+            "PLY_AKG_SendR7:\n"
+            "        pop hl"
+        )
+        raw_txt = raw_txt.replace(r7_old, r7_new, 1)
+
+        r10_old = (
+            "        ;Register 10.\n"
+            "        inc c\n"
+            "        out (c),c                       ;#f400 + register.\n"
+            "        exx\n"
+            "                out (c),0               ;#f600.\n"
+            "        exx\n"
+            "        out (c),h                       ;#f400 + value.\n"
+            "        exx\n"
+            "                out (c),c               ;#f680.\n"
+            "                out (c),e               ;#f6c0.\n"
+            "        exx"
+        )
+        assert r10_old in raw_txt, "PlayerAkg R10 block not found"
+        r10_new = (
+            "        ;Register 10 (skip if DMA SFX active on Ch C).\n"
+            "        inc c\n"
+            "        ld a,(#7FF0)\n"
+            "        or a\n"
+            "        jr nz,PLY_AKG_SkipR10\n"
+            "        out (c),c                       ;#f400 + register.\n"
+            "        exx\n"
+            "                out (c),0               ;#f600.\n"
+            "        exx\n"
+            "        out (c),h                       ;#f400 + value.\n"
+            "        exx\n"
+            "                out (c),c               ;#f680.\n"
+            "                out (c),e               ;#f6c0.\n"
+            "        exx\n"
+            "PLY_AKG_SkipR10:"
+        )
+        raw_txt = raw_txt.replace(r10_old, r10_new, 1)
+
+        r8_old = (
+            "        ;Register 8. The value is loaded above via HL.\n"
+            "        inc c\n"
+            "        out (c),c                       ;#f400 + register.\n"
+            "        exx\n"
+            "                out (c),0               ;#f600.\n"
+            "        exx\n"
+            "        out (c),h                       ;#f400 + value."
+        )
+        assert r8_old in raw_txt, "PlayerAkg R8 block not found"
+        r8_new = (
+            "        ;Register 8 (duck -3 steps when DMA SFX active on Ch C).\n"
+            "        inc c\n"
+            "        out (c),c                       ;#f400 + register.\n"
+            "        exx\n"
+            "                out (c),0               ;#f600.\n"
+            "        exx\n"
+            "        ld a,(#7FF0)\n"
+            "        or a\n"
+            "        jr z,PLY_AKG_SendR8\n"
+            "        ld a,h\n"
+            "        bit 4,a\n"
+            "        jr nz,PLY_AKG_SendR8\n"
+            "        sub 3\n"
+            "        jr nc,PLY_AKG_SetR8\n"
+            "        xor a\n"
+            "PLY_AKG_SetR8:\n"
+            "        ld h,a\n"
+            "PLY_AKG_SendR8:\n"
+            "        out (c),h                       ;#f400 + value."
+        )
+        raw_txt = raw_txt.replace(r8_old, r8_new, 1)
+
+        r9_old = (
+            "        ;Register 9.\n"
+            "        inc c\n"
+            "        out (c),c                       ;#f400 + register.\n"
+            "        exx\n"
+            "                out (c),0               ;#f600.\n"
+            "        exx\n"
+            "        out (c),l                       ;#f400 + value."
+        )
+        assert r9_old in raw_txt, "PlayerAkg R9 block not found"
+        r9_new = (
+            "        ;Register 9 (duck -3 steps when DMA SFX active on Ch C).\n"
+            "        inc c\n"
+            "        out (c),c                       ;#f400 + register.\n"
+            "        exx\n"
+            "                out (c),0               ;#f600.\n"
+            "        exx\n"
+            "        ld a,(#7FF0)\n"
+            "        or a\n"
+            "        jr z,PLY_AKG_SendR9\n"
+            "        ld a,l\n"
+            "        bit 4,a\n"
+            "        jr nz,PLY_AKG_SendR9\n"
+            "        sub 3\n"
+            "        jr nc,PLY_AKG_SetR9\n"
+            "        xor a\n"
+            "PLY_AKG_SetR9:\n"
+            "        ld l,a\n"
+            "PLY_AKG_SendR9:\n"
+            "        out (c),l                       ;#f400 + value."
+        )
+        raw_txt = raw_txt.replace(r9_old, r9_new, 1)
+
         hdr = (
             "PLY_AKG_HARDWARE_CPC = 1\n"
             "PLY_AKG_Rom = 1\n"
@@ -747,6 +980,10 @@ def build_all(force=False):
                   open(os.path.join(PLUS_ASSETS, "ELWOOD_P.BIN"), "rb").read(), "ELWOOD_P")
     place_in_slot(slots[ROM_SLOT_PLAYERS], EXTRA_ROM_ADDR,
                   open(os.path.join(PLUS_ASSETS, "EXTRA_P.BIN"), "rb").read(), "EXTRA_P")
+
+    # Slot 29: SFX_P.BIN (taula + streams DMA ASIC)
+    place_in_slot(slots[ROM_SLOT_SFX], 0xC000,
+                  open(os.path.join(PLUS_ASSETS, "SFX_P.BIN"), "rb").read(), "SFX_P")
 
     # Slots 25..28: pre-expanded player frames (normal/flipped; direct ASIC copy)
     jake_raw = open(os.path.join(PLUS_ASSETS, "JAKE_P.BIN"), "rb").read()

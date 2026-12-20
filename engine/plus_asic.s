@@ -42,6 +42,9 @@
         .globl _g_plus_sscr
         .globl _plus_set_split
         .globl _plus_set_pri
+        .globl _plus_sfx_init
+        .globl _plus_sfx_play
+        .globl _plus_sfx_stop
 
 .area _DATA
 
@@ -603,4 +606,84 @@ _plus_set_pri::
         call asic_enter
         pop af
         ld (0x6800), a
+        jp asic_exit
+
+;; ----------------------------------------------------------------------------
+;; ASIC DMA Canal 0 SFX (PSG Canal C) -- Slot ROM 29 -> RAM base 0xC100..0xC7FF
+;; ----------------------------------------------------------------------------
+_plus_sfx_stop::
+        xor a
+        ld (0x7FF0), a
+        call asic_enter
+        xor a
+        ld (0x6C0F), a
+        jp asic_exit
+
+_plus_sfx_init::
+        call _plus_sfx_stop
+        di
+        ld a, (_g_bank)
+        push af
+        ld bc, #0xDF00
+        ld a, #0x9D             ;; Upper ROM slot 29 (0x80 | 29)
+        out (c), a
+        ld hl, #0xC000          ;; llegeix de Upper ROM slot 29
+        ld de, #0xC100          ;; escriu a RAM base sota Upper ROM
+        ld bc, #0x0700          ;; 1792 B (0xC100..0xC7FF)
+        ldir
+        pop af
+        or #0x80
+        ld bc, #0xDF00
+        out (c), a
+        ei
+        ret
+
+;; void plus_sfx_play(u8 id) -- __sdcccall(1): A = id (0..10)
+_plus_sfx_play::
+        cp #11
+        ret nc
+        ld l, a
+        ld h, #0
+        add hl, hl
+        add hl, hl              ;; HL = id * 4
+        set 7, h
+        set 6, h                ;; HL = 0xC000 + id * 4
+        di
+        ld a, (_g_bank)
+        push af
+        ld bc, #0xDF00
+        ld a, #0x9D             ;; Upper ROM slot 29 (0x80 | 29)
+        out (c), a
+        ld e, (hl)
+        inc hl
+        ld d, (hl)
+        inc hl
+        ld b, (hl)
+        inc hl
+        ld c, (hl)              ;; DE = addr RAM base, B = prescaler, C = flags
+        pop af
+        or #0x80
+        push bc
+        ld bc, #0xDF00
+        out (c), a
+        pop bc
+        ld a, c
+        and #0x1F
+        ld (0x7FF0), a          ;; durada en frames (50 Hz) per bloqueig Ch C
+        ld a, c
+        and #0x20
+        ld (0x7FF1), a          ;; bits R7 canal C (0x20 = to pur, 0x00 = to + soroll)
+        ld h, b                 ;; H = prescaler
+        ld bc, #0x7FB8
+        out (c), c
+        xor a
+        ld (0x6C0F), a
+        ld a, e
+        ld (0x6C00), a
+        ld a, d
+        ld (0x6C01), a
+        ld a, h
+        ld (0x6C02), a
+        ld a, #0x01
+        ld (0x6C0F), a
         jp asic_exit

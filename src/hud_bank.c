@@ -380,6 +380,9 @@ void acid_hurt_b(void) {
     if (s_invuln_timer || s_dying_timer) return;
     if (g_hearts_count > 0) g_hearts_count--;
     s_invuln_timer = 75;
+#ifdef PLUS_BUILD
+    plus_sfx_play(SFX_HURT);
+#endif
     if (vy) {
         s_vy = vy;
         if (vx) s_vx = vx;

@@ -13,6 +13,7 @@
     .globl _g_rom_mus_slot
     .globl _g_rom_song_addr
     .globl _g_rom_song_intro_addr
+    .globl _plus_sfx_stop
 
     .area _DATA
 _g_rom_mus_slot::   .db 5
@@ -65,6 +66,12 @@ _mus_play::
     call    _bank_set
     push    af
     call    _akg_play
+    ld      hl, #0x7FF0
+    ld      a, (hl)
+    or      a
+    jr      z, mp_no_sfx$
+    dec     (hl)
+mp_no_sfx$:
     pop     af
     call    _bank_restore
     pop     iy
@@ -76,6 +83,7 @@ _mus_play::
     ret
 
 _mus_stop::
+    call    _plus_sfx_stop
     di
     xor     a
     ld      (_g_mus_ready), a

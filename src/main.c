@@ -434,6 +434,9 @@ static void check_doors(void) {
             u8 dr = d->dst_row;
             bank_restore(prev);
             enter_door(dc, dr);
+#ifdef PLUS_BUILD
+            plus_sfx_play(SFX_DOOR);
+#endif
             return;
         }
     }
@@ -907,8 +910,12 @@ static void player_physics_step(i16 belt_push, u8 climbing, u8 jump, u8 crouch) 
         cy = (i16)(s_carry_y >> 3);
         sx = (i16)((cx - (i16)(g_cam_x4 * 4)) >> 1);
         sy = (i16)(cy - (i16)(g_cam_row * 8));
-        if (sx < -4 || sx > 84 || sy < -16 || sy > 160 || cx < 8 || cx > (i16)(s_lv.map_w_px - 8) ||
-            enemy_check_crate_hit(cx, cy, s_carry_vx)) {
+        if (sx < -4 || sx > 84 || sy < -16 || sy > 160 || cx < 8 || cx > (i16)(s_lv.map_w_px - 8)) {
+            carry_abort();
+        } else if (enemy_check_crate_hit(cx, cy, s_carry_vx)) {
+#ifdef PLUS_BUILD
+            plus_sfx_play(SFX_HURT);
+#endif
             carry_abort();
         }
     }
@@ -986,10 +993,16 @@ static void player_physics_step(i16 belt_push, u8 climbing, u8 jump, u8 crouch) 
                         s_vy = 0;
                         s_vx = 0;
                         if (s_carry_kind == 1 && !s_carry_state) carry_abort();
+#ifdef PLUS_BUILD
+                        plus_sfx_play(SFX_BONK);
+#endif
                     } else {
                         s_vy = (s_carry_kind == 1 && !s_carry_state) ? -72 : JUMP_VY;
                         s_on_ground = 0;
                         s_ground_elevator = -1;
+#ifdef PLUS_BUILD
+                        plus_sfx_play((di == 10) ? SFX_SPRING : SFX_JUMP);
+#endif
                     }
                 }
                 if (s_carry_kind == 8 && s_vy > 8) s_vy = 8;
@@ -1461,6 +1474,7 @@ void main(void) {
 #ifdef PLUS_BUILD
     cpct_memset((void*)0x8000, 0x00, 0x4000);
     cpct_memset((void*)0xC000, 0xCF, 0x4000);
+    plus_sfx_init();
 #else
     cpct_memset((void*)0xC000, 0xFF, 0x4000);
     cpct_memset((void*)0x8000, 0xFF, 0x4000);
@@ -1583,6 +1597,9 @@ void main(void) {
             if (enemy_check_player_hit(s_ps_px, s_ps_py, s_mn_crouch)) {
                 if (g_hearts_count > 0) g_hearts_count--;
                 s_invuln_timer = 75; // 1:1 DOS blinking_counter = 75
+#ifdef PLUS_BUILD
+                plus_sfx_play(SFX_HURT);
+#endif
                 if (s_carry_kind) carry_abort();
                 if (g_hearts_count == 0) {
                     s_dying_timer = 64; // 1:1 DOS death dance (~1.3s a 50Hz)

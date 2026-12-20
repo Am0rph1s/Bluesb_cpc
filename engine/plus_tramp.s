@@ -102,6 +102,13 @@ tr_unlock_lp:
         ld (hl), #0
         ldir
 
+        ;; Clear 0x6C00..0x6C0F (DMA channels 0..2 + DCSR)
+        ld hl, #0x6C00
+        ld de, #0x6C01
+        ld bc, #15
+        ld (hl), #0
+        ldir
+
         ;; Unmap ASIC
         ld bc, #0x7FA0
         out (c), c

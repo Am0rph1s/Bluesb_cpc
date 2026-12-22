@@ -14,7 +14,7 @@ static const DiskFileDesc g_file_front = { 2608, 6, g_front_chs };
 
 #define CRC_MUSBANK 0xBB69
 
-#define CRC_FSELECT 0xA582
+#define CRC_FSELECT 0xEC0E
 
 #define CRC_FMAP 0xD62D
 

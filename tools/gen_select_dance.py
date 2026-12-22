@@ -41,7 +41,7 @@ def pack(a, b):
             (((b >> 2) & 1) << 4) | (((b >> 3) & 1) << 0))
 
 
-def convert(w, h, px):
+def convert(w, h, px, idx=None):
     """Un sprite SQV -> 480 B (inv,img). Retorna bytes + canvas de pens (debug)."""
     cv = [[None] * W for _ in range(H)]
     for sy in range(H):
@@ -60,6 +60,10 @@ def convert(w, h, px):
             if v not in VMAP:
                 raise SystemExit('color VGA %d no mapejat' % v)
             cv[sy][x // 2] = VMAP[v]
+    if idx in (0x21, 0x23, 0x24):
+        cv[10][10] = None
+    elif idx == 0x22:
+        cv[10][11] = None
     out = bytearray()
     for y in range(H):
         for xb in range(0, W, 2):
@@ -82,7 +86,7 @@ def main():
     dr = ImageDraw.Draw(prev)
     for k, idx in enumerate(ORDER):
         w, h, px = frames[idx]
-        data, cv = convert(w, h, px)
+        data, cv = convert(w, h, px, idx)
         blob += data
         ox, oy = (k % 10) * 20 + 2, (k // 10) * 40 + 2
         dr.text((ox, oy), '#%d' % idx, fill=(255, 255, 0))

@@ -632,8 +632,30 @@ def polish_players_plus(fi, box, is_elwood=False):
         elif fi in (2, 4, 12):
             box[11][10] = 5
             box[12][10] = 7
+        elif fi == 3:
+            _stamp_plus_rows(box, 16, 0, (
+                "....44BBFBC4....",
+                "....BB4BFBC4....",
+                "....4BB4FBC4....",
+                ".....4B7FBC4....",
+                ".....477FCC4....",
+                "....4B77C844....",
+                "...BBB4BB4B4....",
+                "...4BBBBBBBB4...",
+            ))
         elif fi in (10, 11):
             box[10][10] = 0
+        elif fi == 15:
+            _stamp_plus_rows(box, 16, 0, (
+                ".....4BBFBC4....",
+                ".....4BBFBC4....",
+                ".....4BBFBC4....",
+                ".....4BBFBC4....",
+                ".....4BBFCC4....",
+                "....4B4BC844....",
+                "...BBB4BB4B4....",
+                "...4BBBBBBBB4...",
+            ))
         elif fi == 16:
             box[12][10] = 0
             _stamp_plus_rows(box, 13, 0, (
@@ -660,6 +682,15 @@ def polish_players_plus(fi, box, is_elwood=False):
                 "4B48C48B",
                 "4B44BB4B",
             ))
+        elif fi == 27:
+            _stamp_plus_rows(box, 17, 7, (
+                "7B766",
+                "7B667",
+                "5B766",
+            ))
+            box[20][8] = 5
+            box[20][9] = 7
+            box[20][10] = 7
         jake_socks = {
             4: ((22, 2), (23, 2), (26, 13)),
             5: ((21, 9), (26, 6)),

@@ -444,26 +444,51 @@ up_row_next:
         jp nz, up_row_lp
 
         ;; Optional L1 grate mask applied on PLUS_STAGE (still EI!)
+        ;; _g_plus_spr_grate: bit7=enable, bits4..2=wy_phase(0..7), bits1..0=wx_phase(0..3)
         ld a, (_g_plus_spr_grate)
         or a
         jr z, up_copy_asic
 
-        and #0x01
-        add a, a                ;; C = phase*2 (0 or 2)
-        ld c, a
-        ld de, #_plus_stage
+        ld b, a
+        and #0x03
+        ld c, a                 ;; C = wx_phase (0..3)
+        ld a, b
+        rrca
+        rrca
+        and #0x07
+        ld (up_row), a          ;; up_row = wy_phase (0..7)
         ld a, (_g_grate_left)
-        add a, a
         ld (up_gr_xlo), a
         ld a, (_g_grate_right)
-        add a, a
         ld (up_gr_xhi), a
-        ld b, #16               ;; 16 rows
+        ld de, #_plus_stage
+        ld b, #0                ;; B = row 0..15
 up_gr_row:
+        ld a, (up_row)
+        add a, b
+        and #0x07
+        ld hl, #grate_diamond_lut
+        add a, l
+        ld l, a
+        jr nc, up_gr_no_carry
+        inc h
+up_gr_no_carry:
+        ld a, (hl)
         push bc
-        ld b, #16               ;; col 0..15 -> track offset 0..15
-        ld h, #0
+        inc c
+        dec c
+        jr z, up_gr_rot_done
+up_gr_rot_lp:
+        rrca
+        dec c
+        jr nz, up_gr_rot_lp
+up_gr_rot_done:
+        ld l, a                 ;; L = rotated 4px-period diamond mask
+        ld b, #16
+        ld h, #0                ;; H = col 0..15
 up_gr_col:
+        rrc l
+        jr nc, up_gr_skip       ;; bit == 0 -> not a fence wire
         ld a, (up_gr_xlo)
         cp h
         jr z, up_gr_chk_hi
@@ -473,20 +498,17 @@ up_gr_chk_hi:
         cp h
         jr c, up_gr_skip        ;; h >= x_hi
         jr z, up_gr_skip
-        ld a, h
-        add a, c
-        and #0x03
-        cp #1
-        jr nz, up_gr_skip       ;; 1px iron bar every 4 Mode-0 px
         xor a
         ld (de), a
 up_gr_skip:
         inc de
         inc h
-        dec b
-        jr nz, up_gr_col
+        djnz up_gr_col
         pop bc
-        djnz up_gr_row
+        inc b
+        ld a, b
+        cp #16
+        jr nz, up_gr_row
 
 up_copy_asic:
         ;; Phase 2: copy PLUS_STAGE (256B) -> ASIC sprite slot in 16 x 16B DI bursts
@@ -687,3 +709,8 @@ _plus_sfx_play::
         ld a, #0x01
         ld (0x6C0F), a
         jp asic_exit
+
+;; Exact 8x4 diamond chain-link fence wire mask matching TILESETP0.BIN tile 196
+;; (bit 0 = x%4==0, bit 1 = x%4==1, bit 2 = x%4==2, bit 3 = x%4==3, repeated in high nibble)
+grate_diamond_lut:
+        .db 0x22, 0x55, 0x55, 0x88, 0x88, 0x55, 0x55, 0x22

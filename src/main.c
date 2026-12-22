@@ -95,9 +95,7 @@ static u8 s_cam_ydir;
 u16 g_cam_x_px;
 u16 g_cam_y_px;
 static u16 s_plus_pl_key[2];
-static u8  s_plus_pl_grate[2];
 static u16 s_plus_carry_key[2];
-static u8  s_plus_carry_grate;
 static u16 s_plus_bub_key;
 static u8  s_plus_sscr;
 #endif
@@ -261,8 +259,7 @@ static void plus_wait_frame_end(void) {
 }
 
 static void plus_put_c7_slot(u8 slot, const u8* src, i16 sx, i16 sy, u8 max_rows,
-                             u8 flip, u8 grate, u16* key_cache, u16 new_key,
-                             u8* gr_cache, u8 new_gr) {
+                             u8 flip, u8 grate, u16* key_cache, u16 new_key) {
     if (sy >= 160 || (i16)(sy + max_rows) <= 0 || sx <= -16 || sx >= 160) {
         plus_spr_hide(slot);
         return;
@@ -278,9 +275,8 @@ static void plus_put_c7_slot(u8 slot, const u8* src, i16 sx, i16 sy, u8 max_rows
     {
         u16 k = (u16)((new_key & 0x3Fu) | ((u16)flip << 6) |
                       ((u16)(skip & 0x0Fu) << 7) | ((u16)((clip - 1) & 0x0Fu) << 11));
-        if (*key_cache != k || (gr_cache && *gr_cache != new_gr)) {
-            *key_cache = k;
-            if (gr_cache) *gr_cache = new_gr;
+        if (*key_cache != k || grate) {
+            *key_cache = grate ? 0xFFFFu : k;
             g_plus_spr_slot = slot;
             g_plus_spr_flip = flip;
             g_plus_spr_clip = clip;
@@ -303,9 +299,7 @@ static void repaint_both_buffers(void) {
 #ifdef PLUS_BUILD
     plus_disable_split();
     s_plus_pl_key[0] = s_plus_pl_key[1] = 0xFFFFu;
-    s_plus_pl_grate[0] = s_plus_pl_grate[1] = 0xFFu;
     s_plus_carry_key[0] = s_plus_carry_key[1] = 0xFFFFu;
-    s_plus_carry_grate = 0xFFu;
     s_plus_bub_key = 0xFFFFu;
     s_plus_sscr = s_in_room ? 0u : 0x80u;
     g_cam_x_px = (u16)(g_cam_x4 << 2);
@@ -1871,21 +1865,18 @@ void main(void) {
                     const u8* fbase = (const u8*)(0xC000u + ((u16)s_mn_cur << 9));
                     g_plus_spr_expanded = 1;
                     plus_put_c7_slot(0, fbase, px_s, py_s, 16, g_face, 0,
-                                     &s_plus_pl_key[0], s_mn_cur, &s_plus_pl_grate[0], 0);
+                                     &s_plus_pl_key[0], s_mn_cur);
                     plus_put_c7_slot(1, fbase + 256, px_s, (i16)(py_s + 16), 14, g_face, 0,
-                                     &s_plus_pl_key[1], s_mn_cur, &s_plus_pl_grate[1], 0);
+                                     &s_plus_pl_key[1], s_mn_cur);
                     g_plus_spr_expanded = 0;
                 } else {
                     const u8* fbase = (const u8*)((g_player_choice ? 0xDC00u : 0xC000u) +
                                                   ((u16)s_mn_cur << 8) - ((u16)s_mn_cur << 4));
-                    u8 grate_flag = g_grate_enable ? (u8)(0x80 | (g_grate_phase_x & 1)) : 0;
-                    u8 grate_hash = g_grate_enable
-                        ? (u8)(0x80 | ((g_grate_phase_x & 1) << 6) | ((g_grate_left & 7) << 3) | (g_grate_right & 7))
-                        : 0;
-                    plus_put_c7_slot(0, fbase, px_s, py_s, 16, g_face, grate_flag,
-                                     &s_plus_pl_key[0], s_mn_cur, &s_plus_pl_grate[0], grate_hash);
-                    plus_put_c7_slot(1, fbase + 128, px_s, (i16)(py_s + 16), 14, g_face, grate_flag,
-                                     &s_plus_pl_key[1], s_mn_cur, &s_plus_pl_grate[1], grate_hash);
+                    u8 gf = (u8)(0x80u | (g_grate_base_y << 2) | g_grate_phase_x);
+                    plus_put_c7_slot(0, fbase, px_s, py_s, 16, g_face, gf,
+                                     &s_plus_pl_key[0], s_mn_cur);
+                    plus_put_c7_slot(1, fbase + 128, px_s, (i16)(py_s + 16), 14, g_face, gf,
+                                     &s_plus_pl_key[1], s_mn_cur);
                 }
             } else {
                 g_plus_spr_expanded = 0;
@@ -1900,14 +1891,19 @@ void main(void) {
                 } else {
                     i16 cx = s_carry_state ? (i16)(s_carry_x >> 3) : (i16)(s_ps_px + 4);
                     i16 cy = s_carry_state ? (i16)(s_carry_y >> 3) : (i16)(s_ps_py - 15);
-                    u8 gf = (!s_carry_state && g_grate_enable) ? (u8)(0x80 | (g_grate_phase_x & 1)) : 0;
-                    u8 gh = (!s_carry_state && g_grate_enable)
-                        ? (u8)(0x80 | ((g_grate_phase_x & 1) << 6) | ((g_grate_left & 7) << 3) | (g_grate_right & 7))
-                        : 0;
+                    u8 gf = 0;
+                    u8 sv_gl = g_grate_left, sv_gr = g_grate_right;
+                    if (!s_carry_state && g_grate_enable) {
+                        g_grate_left = (sv_gl > 4) ? (u8)(sv_gl - 4) : 0;
+                        g_grate_right = (sv_gr == 16) ? 16 : ((sv_gr > 4) ? (u8)(sv_gr - 4) : 0);
+                        if (g_grate_left < g_grate_right)
+                            gf = (u8)(0x80u | (((g_grate_base_y + 1) & 7u) << 2) | g_grate_phase_x);
+                    }
                     plus_put_c7_slot(2, (const u8*)(0xFAE0u + ((u16)g_map_level << 7)),
                                      (i16)(cx - cam_x), (i16)(cy - cam_y), 16,
-                                     0, gf, &s_plus_carry_key[0], (u16)(0x20u + g_map_level),
-                                     &s_plus_carry_grate, gh);
+                                     0, gf, &s_plus_carry_key[0], (u16)(0x20u + g_map_level));
+                    g_grate_left = sv_gl;
+                    g_grate_right = sv_gr;
                 }
                 plus_spr_hide(3);
             } else if (s_carry_kind == 2) {
@@ -1922,17 +1918,17 @@ void main(void) {
                     plus_spr_hide(3);
                 } else {
                     plus_put_c7_slot(2, (const u8*)0xF880u, (i16)(bsx + 4), (i16)(bsy - 28), 16,
-                                     0, 0, &s_plus_carry_key[0], 0x21u, (void*)0, 0);
+                                     0, 0, &s_plus_carry_key[0], 0x21u);
                     plus_put_c7_slot(3, (const u8*)0xF900u, (i16)(bsx + 4), (i16)(bsy - 12), 12,
-                                     0, 0, &s_plus_carry_key[1], 0x22u, (void*)0, 0);
+                                     0, 0, &s_plus_carry_key[1], 0x22u);
                 }
             } else if (s_carry_kind == 8) {
                 i16 ux = (i16)(s_ps_px - cam_x);
                 i16 uy = (i16)(s_ps_py - 31 - cam_y);
                 plus_put_c7_slot(2, (const u8*)0xF960u, ux, uy, 16,
-                                 0, 0, &s_plus_carry_key[0], 0x23u, (void*)0, 0);
+                                 0, 0, &s_plus_carry_key[0], 0x23u);
                 plus_put_c7_slot(3, (const u8*)0xF9E0u, ux, (i16)(uy + 16), 16,
-                                 0, 0, &s_plus_carry_key[1], 0x24u, (void*)0, 0);
+                                 0, 0, &s_plus_carry_key[1], 0x24u);
             } else {
                 plus_spr_hide(2);
                 plus_spr_hide(3);
@@ -1941,7 +1937,7 @@ void main(void) {
             if (g_plus_bubble_on) {
                 plus_put_c7_slot(15, (const u8*)0xFA60u, (i16)(g_plus_bubble_wx - 2 - cam_x),
                                  (i16)(g_plus_bubble_wy - 4 - cam_y), 16, 0, 0,
-                                 &s_plus_bub_key, 0x25u, (void*)0, 0);
+                                 &s_plus_bub_key, 0x25u);
             } else if (s_plus_bub_key != 0xFFFFu) {
                 plus_spr_hide(15);
                 s_plus_bub_key = 0xFFFFu;

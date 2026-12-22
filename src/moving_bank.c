@@ -1331,6 +1331,22 @@ void moving_bank_conveyor(void) {
         u8 r = (u8)(((s_py8 >> 3) + 16) >> 4);
         if ((r >= 39 && r <= 41) || (r >= 45 && r <= 47)) {
             u16 max_x = (r <= 41) ? 640u : 504u;
+#ifdef PLUS_BUILD
+            i16 px_cur = (i16)(s_px8 >> 3);
+            i16 lx = (i16)(392 - px_cur);
+            i16 rx = (i16)((i16)max_x - px_cur);
+            if (lx < 0) lx = 0; else if (lx > 16) lx = 16;
+            if (rx < 0) rx = 0; else if (rx > 16) rx = 16;
+            if (lx < rx) {
+                g_grate_enable = 1;
+                g_grate_left = (u8)lx;
+                g_grate_right = (u8)rx;
+                g_grate_phase_x = (u8)(px_cur & 3);
+                g_grate_base_y = (u8)((s_py8 >> 3) & 7);
+            } else {
+                g_grate_enable = 0;
+            }
+#else
             i16 px_even = (i16)((u16)(s_px8 >> 3) & (u16)~1u);
             i16 lb = (i16)(392 - px_even) >> 1;
             i16 rb = (i16)((i16)max_x - px_even) >> 1;
@@ -1345,6 +1361,7 @@ void moving_bank_conveyor(void) {
             } else {
                 g_grate_enable = 0;
             }
+#endif
         } else {
             g_grate_enable = 0;
         }

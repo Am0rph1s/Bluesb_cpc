@@ -41,6 +41,53 @@ def pack(a, b):
             (((b >> 2) & 1) << 4) | (((b >> 3) & 1) << 0))
 
 
+def polish_dance_frame(cv, idx, pen_black, pen_white):
+    """Neteja pixels solts a la cara, defineix camisa+corbata a J0..J5 i poleix
+    el cabell d'Elwood quan aixeca el barret (E10..E11)."""
+    if idx in (0x21, 0x23, 0x24):
+        cv[10][10] = None
+    elif idx == 0x22:
+        cv[10][11] = None
+
+    tie_specs = {
+        0x21: ([(13, 8, 9, True)], range(14, 20), 8, 20, 8),
+        0x22: ([], range(14, 19), 7, 19, 8),
+        0x23: ([], range(14, 20), 6, 20, 7),
+        0x24: ([], range(14, 20), 6, 20, 6),
+        0x25: ([], range(14, 19), 7, 19, 7),
+        0x26: ([], range(14, 20), 7, 20, 7),
+    }
+    if idx in tie_specs:
+        top_rows, tie_ys, x0, hem_y, hem_x0 = tie_specs[idx]
+        for y, a, b, _ in top_rows:
+            for x in range(a, b + 1):
+                cv[y][x] = pen_white
+        for y in tie_ys:
+            cv[y][x0] = pen_white
+            cv[y][x0 + 1] = pen_black
+            cv[y][x0 + 2] = pen_white
+        if idx == 0x22:
+            for y in (19, 20):
+                cv[y][hem_x0] = pen_white
+                cv[y][hem_x0 + 1] = pen_white
+        else:
+            for x in range(hem_x0, hem_x0 + 3):
+                cv[hem_y][x] = pen_white
+    elif idx == 0x47:
+        cv[0][6] = None
+        cv[0][7] = None
+        cv[1][5] = None
+        cv[1][6] = None
+        cv[2][7] = None
+        cv[2][6] = pen_black
+    elif idx == 0x48:
+        cv[0][6] = None
+        cv[1][4] = None
+        cv[1][5] = pen_black
+        cv[1][6] = pen_black
+        cv[3][7] = pen_black
+
+
 def convert(w, h, px, idx=None):
     """Un sprite SQV -> 480 B (inv,img). Retorna bytes + canvas de pens (debug)."""
     cv = [[None] * W for _ in range(H)]
@@ -60,10 +107,7 @@ def convert(w, h, px, idx=None):
             if v not in VMAP:
                 raise SystemExit('color VGA %d no mapejat' % v)
             cv[sy][x // 2] = VMAP[v]
-    if idx in (0x21, 0x23, 0x24):
-        cv[10][10] = None
-    elif idx == 0x22:
-        cv[10][11] = None
+    polish_dance_frame(cv, idx, 9, 10)
     out = bytearray()
     for y in range(H):
         for xb in range(0, W, 2):

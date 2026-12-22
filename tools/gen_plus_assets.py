@@ -429,12 +429,12 @@ ELWOOD_HEAD_CANON = (
     ".44B4..",
     "4B44B..",
     "BBB44..",
-    ".7BB44.",
-    ".7BBBB.",
+    ".BBB44.",
+    ".5BBBB.",
     ".74757.",
-    ".7B557.",
-    ".7455..",
-    ".775C..",
+    ".BB557.",
+    ".B455..",
+    ".475C..",
 )
 
 # Cara canonica per als frames amb el brac aixecat (crate_walk / carry_float)
@@ -450,12 +450,12 @@ ELWOOD_FACE_CARRY = (
 # Cara canonica dreta (6x5, equivalent a ELWOOD_HEAD_CANON files 5..10 cols 1..5)
 # per a crouch, pipe_spin i swim.
 ELWOOD_FACE_RIGHT = (
-    "7BB44",
-    "7BBBB",
+    "BBB44",
+    "5BBBB",
     "74757",
-    "7B557",
-    "7455.",
-    "775C.",
+    "BB557",
+    "B455.",
+    "475C.",
 )
 
 # Variant compacta de 4 columnes per a 25:swim_floor (enganxada a la vora dreta x=12..15)
@@ -614,6 +614,139 @@ def apply_shirt_tie_plus(fi, box, is_elwood=False):
         else:
             x0 = run[0]
             box[y][x0] = 15 if y < y_bot else 12
+    return box
+
+
+def _stamp_plus_rows(box, y0, x0, rows):
+    for dy, s in enumerate(rows):
+        for dx, ch in enumerate(s):
+            box[y0 + dy][x0 + dx] = _ELWOOD_HEX[ch]
+
+
+def polish_players_plus(fi, box, is_elwood=False):
+    """Retocs finals de silueta, barbeta, boca, ombrejat 12-bit i mitjons blancs (pen 15)."""
+    if not is_elwood:
+        if fi in (1, 14):
+            box[12][10] = 5
+            box[13][10] = 7
+        elif fi in (2, 4, 12):
+            box[11][10] = 5
+            box[12][10] = 7
+        elif fi in (10, 11):
+            box[10][10] = 0
+        elif fi == 16:
+            box[12][10] = 0
+            _stamp_plus_rows(box, 13, 0, (
+                "....4B48FC4.....",
+                "...44BBFBC4.....",
+                "...4BBBFBC4.....",
+                "...4B4BFBC4.....",
+                "...4BBBFBC4.....",
+                "...4BB4FCC8.....",
+                "...4BBBFCC4..4..",
+                "...44444BB444B..",
+                ".....4B4B44.BB..",
+            ))
+        elif fi == 20:
+            box[11][12] = 5
+            box[11][13] = 0
+            _stamp_plus_rows(box, 14, 5, (
+                "4B48FC84",
+                "4B4BFBCB",
+                "4BBBFBCB",
+                "4B4BFBCB",
+                "4BBBFCC8",
+                "4B4BFCCB",
+                "4B48C48B",
+                "4B44BB4B",
+            ))
+        jake_socks = {
+            4: ((22, 2), (23, 2), (26, 13)),
+            5: ((21, 9), (26, 6)),
+            9: ((21, 5), (26, 9)),
+            10: ((24, 4), (25, 11)),
+            11: ((26, 4), (26, 11)),
+            16: ((24, 3), (24, 11)),
+            19: ((26, 3), (26, 12)),
+            21: ((20, 3), (24, 4)),
+            24: ((18, 3),),
+        }
+        for sy, sx in jake_socks.get(fi, ()):
+            box[sy][sx] = 15
+    else:
+        if fi == 4:
+            box[11][9] = 5
+            _stamp_plus_rows(box, 13, 0, (
+                ".....44FC8......",
+                ".....4BFBC4.....",
+                ".....4BFBCB.....",
+                "....4B4FBCB.....",
+                ".7.44BBFBC44....",
+                ".7C444BFCC84C77.",
+                "..7C4B4FCCBC7...",
+                "..7..BB4BB447...",
+                "..7..BBBBBB.7...",
+            ))
+        elif fi == 10:
+            _stamp_plus_rows(box, 12, 0, (
+                "......B4CF4.....",
+                ".....4BBCBF4....",
+                ".....4BBCBF4B4..",
+                "...7CBB4CBF4B4..",
+                "...7C4BCBFBB4...",
+                "...57.BCBFBB4...",
+                "...57.8CCF4B....",
+                "......BCCC757...",
+                "......B4CC77....",
+                ".....4BB4BB4....",
+            ))
+        elif fi == 16:
+            _stamp_plus_rows(box, 13, 0, (
+                "....4B45F4......",
+                ".....44FBC4.....",
+                ".....4BFBC4.....",
+                ".....44FBC4.....",
+                ".....4BFBC4.....",
+                "....4BBFCC8.....",
+                "....4BB4BBB4....",
+                ".....4BBBBB4....",
+                ".....4BBBB4.....",
+            ))
+        elif fi == 20:
+            _stamp_plus_rows(box, 12, 0, (
+                ".....44FC84.....",
+                ".....4BFBC4.....",
+                ".....44FBC4.....",
+                ".....4BFBC4.....",
+                ".....4BFCC8.....",
+                ".....4B4CC4.....",
+                ".....4BB4B4.....",
+                ".....4BBBB4.....",
+                ".....4BB4BB.....",
+                ".....4BBBB4.....",
+            ))
+        elw_socks = {
+            0: ((26, 6),),
+            1: ((25, 3), (26, 11)),
+            2: ((26, 8),),
+            3: ((25, 3), (26, 11)),
+            4: ((24, 3), (25, 12)),
+            5: ((21, 9), (26, 6)),
+            9: ((21, 5), (26, 9)),
+            10: ((24, 5), (25, 10)),
+            11: ((26, 10), (27, 5)),
+            12: ((26, 8),),
+            13: ((26, 6),),
+            14: ((25, 3), (26, 11)),
+            15: ((25, 3), (26, 11)),
+            16: ((25, 3), (25, 12)),
+            17: ((25, 7),),
+            18: ((25, 7), (26, 7)),
+            20: ((25, 3), (25, 12)),
+            24: ((18, 3),),
+        }
+        for sy, sx in elw_socks.get(fi, ()):
+            box[sy][sx] = 15
     return box
 
 
@@ -786,6 +919,7 @@ def build_players_and_extra_plus(spr_frames, mag_pal12):
             for y in range(30)
         ]
         apply_shirt_tie_plus(fi, box, is_elwood=False)
+        polish_players_plus(fi, box, is_elwood=False)
         jake += pack_nibble_box(box)
     jake_bytes = bytes(jake)
     assert len(jake_bytes) == len(GAME_FRAMES_JAKE) * 240
@@ -805,6 +939,7 @@ def build_players_and_extra_plus(spr_frames, mag_pal12):
                 box[y][x] = player_lut[box[y][x]]
         unify_elwood_face(fi, box)
         apply_shirt_tie_plus(fi, box, is_elwood=True)
+        polish_players_plus(fi, box, is_elwood=True)
         elwood += pack_nibble_box(box)
     elwood_bytes = bytes(elwood)
     assert len(elwood_bytes) == len(GAME_FRAMES_ELWOOD) * 240

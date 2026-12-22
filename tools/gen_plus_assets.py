@@ -542,6 +542,81 @@ def unify_elwood_face(fi, box):
     return box
 
 
+def apply_shirt_tie_plus(fi, box, is_elwood=False):
+    """Aplica Proposta 3 (F+B+C) a la camisa i corbata de Jake i Elwood Plus:
+    blanc pur (15) a l'esquerra, corbata negra (11) al centre i blau clar (12)
+    a la dreta i sota la corbata."""
+    if fi in (5, 6, 7, 8, 9, 21, 22, 23, 24, 25, 26, 27, 28):
+        return box
+    if not is_elwood and fi == 19:
+        return box
+
+    y_lo, y_hi = (12, 22) if not is_elwood else (11, 21)
+    x_lo, x_hi = (6, 13) if not is_elwood else (5, 11)
+    shirt_pens = (8, 12, 15)
+
+    row_spans = {}
+    for y in range(y_lo, y_hi):
+        xs = [x for x in range(x_lo, x_hi + 1) if box[y][x] in shirt_pens]
+        if not xs:
+            continue
+        runs = []
+        cur = [xs[0]]
+        for x in xs[1:]:
+            if x == cur[-1] + 1:
+                cur.append(x)
+            else:
+                runs.append(cur)
+                cur = [x]
+        runs.append(cur)
+        best = max(runs, key=lambda r: (len(r), -abs((r[0] + r[-1]) / 2.0 - 9.0)))
+        row_spans[y] = best
+
+    if not row_spans:
+        return box
+
+    ys = sorted(row_spans.keys())
+    y_top, y_bot = ys[0], ys[-1]
+    wide_centers = [(row_spans[y][0] + row_spans[y][-1]) / 2.0 for y in ys if len(row_spans[y]) >= 2]
+    if not wide_centers:
+        for y in ys:
+            for x in row_spans[y]:
+                box[y][x] = 15 if y < y_bot else 12
+        return box
+
+    tie_x = round(sum(wide_centers) / len(wide_centers))
+    tie_y0 = y_top + 1 if (y_bot - y_top) >= 2 else y_top
+    tie_y1 = y_bot - 1 if (y_bot - y_top) >= 2 else y_top
+    if tie_y1 - tie_y0 > 3:
+        tie_y1 = tie_y0 + 3
+
+    facing_left = (fi == 10)
+    for y in ys:
+        run = row_spans[y]
+        in_tie_y = (tie_y0 <= y <= tie_y1)
+        if len(run) >= 3:
+            tx = min(max(tie_x, run[0] + 1), run[-1] - 1)
+            for x in run:
+                if x == tx and in_tie_y:
+                    box[y][x] = 11
+                elif (x > tx) if facing_left else (x < tx):
+                    box[y][x] = 15
+                else:
+                    box[y][x] = 12
+        elif len(run) == 2:
+            x0, x1 = run[0], run[1]
+            if facing_left:
+                box[y][x1] = 15 if y < y_bot else 12
+                box[y][x0] = 11 if in_tie_y else 12
+            else:
+                box[y][x0] = 15 if y < y_bot else 12
+                box[y][x1] = 11 if in_tie_y else 12
+        else:
+            x0 = run[0]
+            box[y][x0] = 15 if y < y_bot else 12
+    return box
+
+
 def pack_player_rgba_sheet(path, nframes, color_to_pen):
     """Empaqueta un full RGBA 6x5 de cel.les 16x30 a frames nibble 16x30
     (8 B/fila = 240 B/frame, igual que pack_player_nibble_frame)."""
@@ -623,10 +698,7 @@ def build_front_plus(spr_frames):
                 p1 = px[y][xm * 2 + 1] if (xm * 2 + 1) < w else 0
                 v = pick_dos_spr_pixel(p0, p1)
                 cv[sy][xm] = sel_spr_map.get(v, 15 if v else None)
-        if idx in (0x21, 0x23, 0x24):
-            cv[10][10] = None
-        elif idx == 0x22:
-            cv[10][11] = None
+        gsd.polish_dance_frame(cv, idx, 11, 12)
         for y in range(30):
             for xb in range(0, 16, 2):
                 a, b = cv[y][xb], cv[y][xb + 1]
@@ -705,12 +777,18 @@ def build_players_and_extra_plus(spr_frames, mag_pal12):
 
     # Jake (29 frames x 240 B = 6960 B)
     jake = bytearray()
-    for _, idx in GAME_FRAMES_JAKE:
-        jake += pack_player_nibble_frame(
+    for fi, (_, idx) in enumerate(GAME_FRAMES_JAKE):
+        raw = pack_player_nibble_frame(
             spr_frames, idx, is_swim=(idx in (45, 46, 47, 48, 49)), is_float=(idx == 39)
         )
-    assert len(jake) == len(GAME_FRAMES_JAKE) * 240
-    jake_bytes = remap_nibble_bytes(jake, player_lut)
+        box = [
+            [player_lut[(raw[y * 8 + (x >> 1)] >> (4 if (x & 1) == 0 else 0)) & 0xF] for x in range(16)]
+            for y in range(30)
+        ]
+        apply_shirt_tie_plus(fi, box, is_elwood=False)
+        jake += pack_nibble_box(box)
+    jake_bytes = bytes(jake)
+    assert len(jake_bytes) == len(GAME_FRAMES_JAKE) * 240
     assert all(p == 0 or p in LOCKED_SPR_PENS for b in jake_bytes for p in ((b >> 4) & 0xF, b & 0xF))
     open(os.path.join(OUT_DIR, "JAKE_P.BIN"), "wb").write(jake_bytes)
 
@@ -726,6 +804,7 @@ def build_players_and_extra_plus(spr_frames, mag_pal12):
             for x in range(16):
                 box[y][x] = player_lut[box[y][x]]
         unify_elwood_face(fi, box)
+        apply_shirt_tie_plus(fi, box, is_elwood=True)
         elwood += pack_nibble_box(box)
     elwood_bytes = bytes(elwood)
     assert len(elwood_bytes) == len(GAME_FRAMES_ELWOOD) * 240

@@ -1,16 +1,16 @@
 # The Blues Brothers per a Amstrad CPC 6128
-## Referència tècnica de la versió de prellançament
+## Referència tècnica — Branca `classic-sfx` (DSK + Dandanator Mini)
 
-16 de desembre de 2026 · Revisió [74f590c](https://github.com/Am0rph1s/Bluesb_cpc/commit/74f590c) · Z80 a 4 MHz · 128 KiB de RAM
+22 de desembre de 2026 · Branca `classic-sfx` · Z80 a 4 MHz · 128 KiB de RAM
 
-**El joc es pot completar de principi a fi.** La reimplementació del joc de Titus de 1991 inclou la introducció, la selecció de Jake o Elwood, el mapa, sis nivells, el concert final i la banda sonora AKG. L’autor ha completat el recorregut i ha provat repetidament les clavegueres. La prova automatitzada de la revisió indicada cobreix el trajecte des del disc fins al primer moviment a L1.
+**El joc es pot completar de principi a fi** tant en disc (`bluesb.dsk`, 180 KiB) com en cartutx **CPC Dandanator Mini** (`bluesb_dandanator.rom`, 512 KiB). La reimplementació del joc de Titus de 1991 inclou la introducció, la selecció de Jake o Elwood, el mapa, sis nivells, el concert final, la banda sonora AKG i **11 efectes de so 1:1 DOS** per software (`engine/sfx_classic.s` a 50 Hz amb arbitratge de Canal C i ducking). La verificació automatitzada amb `smoke_test.py --dsk-only` i `smoke_dandanator.py` valida el DSK i tots sis nivells a la ROM Dandanator.
 
 | Assoliment | Com s’ha aconseguit |
 |---|---|
-| Sis nivells en un sol disc de 180 KiB | 24 fitxers, compressió ZX0 per seccions i codi compartit entre nivells. Queden 3 KiB lliures. |
-| Desplaçament en Mode 0 amb 16 colors | El CRTC mou l’origen de la imatge. El motor actualitza les vores i conserva dues pàgines de vídeo. |
-| Música a 50 Hz amb cadència gràfica variable | La interrupció de 300 Hz marca el temps del reproductor independentment del canvi de pàgina. |
-| Mecàniques diferents amb 13.872 B de codi resident | Els paquets instal·len gràfics, paràmetres i rutines a la finestra de memòria commutada. |
+| Sis nivells en un sol disc de 180 KiB i en Dandanator 512 KiB | 24 fitxers, compressió ZX0 per seccions, 3 KiB lliures al DSK i 320 KiB lliures a la ROM |
+| Desplaçament en Mode 0 amb 16 colors | El CRTC mou l’origen de la imatge. Sprites de Jake, Elwood i selecció polits i fidels a DOS |
+| Música AKG a 50 Hz + 11 SFX 1:1 DOS | La ISR de 300 Hz marca el temps; `sfx_classic.s` a `C1:0x7F5E` fa arbitratge del Canal C i ducking -3 passos als canals A/B |
+| Mecàniques diferents amb 14.060 B de codi resident | Els paquets instal·len gràfics, paràmetres i rutines a la finestra de memòria commutada |
 | Detecció de regressions abans de començar a jugar | Una prova compara 16.384 bytes de vídeo i comprova que el jugador respon a l’entrada després de carregar. |
 
 ## Què aporta cada nivell
@@ -70,8 +70,8 @@ El Z80 veu 64 KiB alhora. El bloc inferior manté el bucle comú, la pila i els 
 
 | Zona | Ocupació | Límit següent |
 |---|---|---|
-| Codi resident | `0x0100..0x372F` · 13.872 B | 208 B fins a `0x3800` |
-| Dades residents | `0x3800..0x3D16` · 1.303 B | Dues seccions d’inicialització de 4 B fins a `0x3D1E` |
+| Codi resident | `0x0100..0x37EC` · 14.060 B | 19 B fins a `0x3800` |
+| Dades residents | `0x3800..0x3D17` · 1.304 B | Dues seccions d’inicialització de 4 B fins a `0x3D1F` |
 | Canari i pila | Vuit paraules `0xAA55` a `0x3D80..0x3D8F` | 622 B de pila entre `0x3D90` i el valor inicial `SP=0x3FFE` |
 | Codi C6 de L1 | `0x5A00..0x797C` · 8.061 B | 131 B fins a `0x7A00` |
 

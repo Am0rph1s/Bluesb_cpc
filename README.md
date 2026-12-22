@@ -4,24 +4,26 @@ Reimplementació des de zero del clàssic **The Blues Brothers** (Titus Software
 
 El projecte substitueix la versió comercial històrica de CPC (Mode 1, 4 colors) per un motor que aprofita el maquinari: scroll CRTC per hardware, doble buffer circular a VRAM sense parpadeig, blitters de sprites en assemblador Z80 i física subpíxel fidel a la versió original de MS-DOS.
 
-## Estat actual (16/12/2026)
+## Estat actual (22/12/2026 · branca `classic-sfx`)
 
-**Prellançament jugable de principi a fi.** Inclou introducció, selecció de Jake o Elwood, mapa, sis nivells, final i música AKG. Tot cap en un disc de 180 KiB amb 24 fitxers i 3 KiB lliures.
+**Versió de llançament completa de principi a fi** per a **Amstrad CPC 6128 (128 KB)** en dos formats:
+- **Disc 3" (`bluesb.dsk`)**: 180 KiB amb 24 fitxers i 3 KiB lliures.
+- **Cartutx CPC Dandanator Mini (`bluesb_dandanator.rom`)**: 512 KiB (12/32 slots usats, 320 KiB lliures), amb arrencada freda sense disc i càrrega instantània des de Flash.
 
-La [referència tècnica final](docs/FINAL.md) descriu el motor, les decisions de disseny i les proves de la revisió `74f590c`. En joc, la pantalla de 160 × 176 píxels reserva 16 línies per al marcador. El motor arriba a 25 fps sense scroll i baixa quan el treball supera els 40 ms.
+La [referència tècnica final](docs/FINAL.md) descriu el motor, les decisions de disseny i la verificació completa. En joc, la pantalla de 160 × 176 píxels reserva 16 línies per al marcador. El motor arriba a 25 fps sense scroll i baixa quan el treball supera els 40 ms.
 
 ---
 
 ## Característiques principals
 
-* **Mode 0 a 16 colors**: paleta per nivell, amb els colors de Jake/Elwood harmonitzats amb el fons, el HUD i els enemics.
+* **Mode 0 a 16 colors**: paleta per nivell, amb els colors de Jake/Elwood harmonitzats amb el fons, el HUD i els enemics. Sprites polits (Jake amb boca blanca expressiva i mitjons fidels a DOS només en salts/caigudes/ball; Elwood amb cara, clatell i corbata unificats; animació de selecció neta).
 * **Scroll circular CRTC per hardware**: registres R12/R13, anell de 2 KB, passos de 4 píxels (1 paraula CRTC).
 * **Doble buffer flicker-free**: pàgines `0xC000` i `0x8000`, canvi a VBL.
 * **Física 1:1 DOS**: velocitats subpíxel, inèrcia, gravetat, terra/sostre/parets, aigua, gel, rampes, caixes, globus, paraigües, ascensors i cintes.
 * **Enemics i projectils**: broadphase ASM, llista compacta de candidats, cache ZX0 de 6 celes, flip Mode 0 inline i hit-box ASM.
 * **HUD optimitzat**: còpia ràpida entre pàgines quan només canvia l'scroll; LDIR segmentat per al wrap; rebuild complet quan canvia el contingut.
-* **Música AKG** a 50 Hz, ancorada a la ISR de 300 Hz, amb HOLD durant la càrrega FDC.
-* **Carrega raw FDC** per sectors, sense AMSDOS al runtime.
+* **Música AKG + Motor SFX 50 Hz** (`engine/sfx_classic.s` a `C1:0x7F5E`): música a 50 Hz ancorada a la ISR de 300 Hz (amb HOLD durant la càrrega FDC) i **11 efectes de so 1:1 DOS** per software amb arbitratge del Canal C sobre AKG i ducking (-3 passos) als canals A/B (0 B extra de codi resident).
+* **Càrrega raw FDC o Flash Dandanator**: lectura directa per sectors al DSK (sense AMSDOS al runtime) o còpia directa des de Flash a la versió `.rom`.
 
 ---
 
@@ -56,10 +58,10 @@ Els paquets es comprimeixen amb ZX0. El carregador FDC llegeix sectors directame
 | Rang | Contingut |
 |---|---|
 | `0x0038..` | ISR IM1 (300 Hz; música a 50 Hz) |
-| `0x0100..0x372F` | Codi resident (`_CODE`), **13.872 B** |
-| `0x3730..0x37FF` | Marge de codi de **208 B** |
-| `0x3800..0x3D16` | Dades residents (`_DATA`), **1.303 B** |
-| `0x3D17..0x3D1E` | `_INITIALIZED` i `_INITIALIZER`, 4 B cadascun |
+| `0x0100..0x37EC` | Codi resident (`_CODE`), **14.060 B** |
+| `0x37ED..0x37FF` | Marge de codi de **19 B** |
+| `0x3800..0x3D17` | Dades residents (`_DATA`), **1.304 B** |
+| `0x3D18..0x3D1F` | `_INITIALIZED` i `_INITIALIZER`, 4 B cadascun |
 | `0x3D80..0x3D8F` | Canari de pila de 8 paraules `0xAA55` |
 | `0x3D90` fins a `SP=0x3FFE` | **622 B** de pila |
 
@@ -67,7 +69,7 @@ Els paquets es comprimeixen amb ZX0. El carregador FDC llegeix sectors directame
 
 | Banc | Contingut principal |
 |---|---|
-| **C0/C1** | AKG `0x4000..0x4C00`; HUD `0x4C01..0x4FFF`; cançons `0x5000`; tires HUD; `LVLCHS=0x5D00`; codi de nivell; paràmetres `0x7680`; FDC `0x7800..0x7BFF`; còpia LVLCHS `0x7C00..0x7F5D` |
+| **C0/C1** | AKG `0x4000..0x4C00`; HUD `0x4C01..0x4FFF`; cançons `0x5000`; tires HUD; `LVLCHS=0x5D00`; codi de nivell; paràmetres `0x7680`; FDC `0x7800..0x7BFF`; còpia LVLCHS `0x7C00..0x7F5D`; motor SFX `0x7F5E..0x7FFF` |
 | **C4** | Frontend i, durant el joc, tileset descomprimit |
 | **C5** | Mapa + sales + TRIG + codi de nivell; taula de salts a `0x7FE8` |
 | **C6** | Blocs ZX0; `s_spawn=0x4B14`; cache 6×512 B a `0x4C00..0x57FF`; dades `0x5800..0x59FE` (511 B); codi `0x5A00..0x797C` (8.061 B); pool de fons `0x7A00..0x7FFF` |
@@ -98,12 +100,12 @@ Amb uns **45 ms de treball** durant l’scroll es perd el segon VBL. El fotogram
 Requisits: Windows, Python 3, SDCC 4.5.0, sdasz80 i .NET/C# per a l'accelerador ZX0 natiu.
 
 ```powershell
-py -3 tools/build.py                 # Incremental, multipass
-py -3 tools/build.py -f              # Rebuild complet
+py -3 tools/build.py                 # Incremental, multipass (DSK)
+py -3 tools/build.py -f              # Rebuild complet (DSK)
 py -3 tools/smoke_test.py --dsk-only # Catàleg + CRCs del DSK
 py -3 tools/smoke_test.py --boot-only# Arrencada real a ZEsarUX
-py -3 tools/build.py --check         # Build + validació disc
-py -3 tools/build.py --check-boot    # Build + disc + arrencada
+py -3 tools/build_dandanator.py      # Genera bluesb_dandanator.rom (512 KiB)
+py -3 tools/smoke_dandanator.py      # Verifica Splash -> Select -> Map -> L1..L6 a ZEsarUX
 ```
 
 La caché és per hash de contingut: un canvi de comentari també invalida la
@@ -151,20 +153,21 @@ py -3 tools/pack_level.py 3 --outdir obj/lvl3
 
 * [Referència tècnica final](docs/FINAL.md) amb els assoliments, els límits i les proves del motor.
 * [`docs/HANDOFF.md`](docs/HANDOFF.md): arquitectura i estat actual de referència.
+* [`docs/DANDANATOR.md`](docs/DANDANATOR.md): arquitectura de la ROM per a CPC Dandanator Mini (512 KiB).
 * [`docs/CHANGELOG.md`](docs/CHANGELOG.md): historial de canvis i sessions.
 * [`docs/PERF_REPORT_L1L2.md`](docs/PERF_REPORT_L1L2.md): mesures i anàlisi de rendiment.
 * [`docs/ARQUITECTURA_25FPS.md`](docs/ARQUITECTURA_25FPS.md): pacing i doble buffer.
-* [`docs/LEVEL_PACKAGE.md`](docs/LEVEL_PACKAGE.md) conserva la proposta inicial dels paquets.
+* [`docs/LEVEL_PACKAGE.md`](docs/LEVEL_PACKAGE.md): especificació dels paquets de nivell.
 * [`docs/OPTIMITZACIO_BUILD.md`](docs/OPTIMITZACIO_BUILD.md): build ràpid.
 * [`docs/PLA_NIVELLS_UNIVERSAL.md`](docs/PLA_NIVELLS_UNIVERSAL.md): arquitectura multi-nivell.
 * [`docs/DOS_CPC_COORDINATES.md`](docs/DOS_CPC_COORDINATES.md): conversió de coordenades.
 * [`docs/AUDITORIA_PALETES.md`](docs/AUDITORIA_PALETES.md): paletes Mode 0.
+* [`docs/archive/`](docs/archive/): informes històrics i notes de sessions anteriors.
 
 ---
 
 ## Límits i pendents
 
-* El disc té **3 KiB lliures**. Queden **208 B** de codi resident i **131 B** de codi a C6 abans dels fons.
+* El disc té **3 KiB lliures**. El codi resident ocupa **14.060 B** (19 B de marge) i el codi C6 de L1 **8.061 B** (131 B abans dels fons).
 * L4 s’ha provat repetidament. S’han omès alguns enemics per respectar el límit de 26 entrades.
 * La memòria cau de C6 admet sis cel·les. Si se’n necessiten més, augmenten les descompressions.
-* Després de canviar el carregador, cal repetir també les transicions fins a L6 i el retorn al menú. La prova automàtica de L1 només cobreix l’arrencada, el mapa i el primer moviment.

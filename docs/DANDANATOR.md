@@ -30,14 +30,14 @@ Substitueix `engine/assets_fdc.s` mantenint exactament la mateixa ABI (`_assets_
 ## 2. Paritat binària ("0 deriva") i seguretat de comandes
 
 - **`ddn_disk_tables.h` / `ddn_front_tables.h`**: activats mitjançant `#ifdef DANDANATOR_BUILD` a `src/main.c` i `engine/front.c` sense tocar el codi DSK. Les matrius `g_*_chs[]` s'omplen amb la mateixa longitud exacta que `src/disk_tables.h` perquè `obj/dandanator/bluesb_ddn.map` mantingui exactament les mateixes adreces de símbols que `obj/bluesb.map` (reutilitzant tots els `.PAK` sense recompilar-los).
-- **`MUSBANK_DDN.BIN`**: còpia exacta de `obj/MUSBANK.BIN` (8.286 B) substituint només el bloc `LVLCHS` (offset `0x1D00`, 862 B) amb descriptors Dandanator (`scount = 2` -> `load_level_file()` copia 4 bytes del pool a `s_chs_buf`).
+- **`MUSBANK_DDN.BIN`** (`8.448 B`): còpia de `obj/MUSBANK.BIN` que inclou el reproductor AKG, les cançons, el bloc `LVLCHS` (offset `0x1D00`, 862 B) substituït pels descriptors Dandanator (`scount = 2` -> `load_level_file()` copia 4 bytes del pool a `s_chs_buf`) i el motor SFX 50 Hz (`engine/sfx_classic.s` a `C1:0x7F5E..0x7FFF`, amb paritat d'àudio 1:1 respecte al DSK).
 - **Guarda `0xFD 0xFD 0xFD`**: atès que `config_2 bit 5` queda a `0` per poder commutar slots en temps de joc, `tools/build_dandanator.py` escaneja tots els binaris generats per garantir que no hi ha cap seqüència accidental `\xFD\xFD\xFD` (només 5 al trampolí i 2 a `DDN_LOADER.BIN`, totes intencionades).
 
-## 3. Mapa de slots (524.288 B, 11/32 slots usats, 336 KiB lliures)
+## 3. Mapa de slots (524.288 B, 12/32 slots usats, 320 KiB lliures)
 
 - **Slot 0 (`0x0000..0x3FFF`)**: `ddn_boot.bin` (`0x0000`, 20 B) + `ddn_tramp.bin` (`0x0100`, 343 B).
-- **Slots 1..10 (`0x04000..`)**: tots els actius empaquetats seqüencialment (`FSPLASH`, `FSELECT`, `FMAP`, `JAKE`, `ELWOOD`, `L1WORLD`..`L6ENEMI`, `MUSBANK_DDN`, `DDN_LOADER`, `FRONT_DDN`, `GAME_DDN`).
-- **Slots 11..31**: buits (`0xFF`, 336 KiB lliures).
+- **Slots 1..10**: tots els actius empaquetats seqüencialment (`FSPLASH`, `FSELECT`, `FMAP`, `JAKE`, `ELWOOD`, `L1WORLD`..`L6ENEMI`, `MUSBANK_DDN` 8.448 B, `FDC`/`DDN_LOADER` 785 B, `FRONT_DDN` 2.480 B, `GAME_DDN` 15.392 B amb 0 deriva vs `bluesb.map`).
+- **Slots 11..31** (més l'espai restant de l'slot 10): buits (`0xFF`, 320 KiB lliures).
 
 ## 4. Comandes de compilació i verificació
 

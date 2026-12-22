@@ -1,6 +1,36 @@
-﻿# Registre HistÃ²ric de Canvis â€” Blues Brothers CPC
+﻿# Registre Històric de Canvis — Blues Brothers CPC
 
-Aquest fitxer recull el detall cronolÃ²gic de les sessions i fites del projecte. Per a l'estat actual, regles i arquitectura vigent, consulta [`docs/HANDOFF.md`](HANDOFF.md).
+Aquest fitxer recull el detall cronològic de les sessions i fites del projecte. Per a l'estat actual, regles i arquitectura vigent, consulta [`docs/HANDOFF.md`](HANDOFF.md).
+
+---
+
+### 22/12/2026 - Poliment final de sprites Mode 0 (`classic-sfx`)
+
+- **Jake Clàssic (`assets/bbdata/PFRAMES.BIN`)**: boca blanca expressiva (`pen 0`) a tots els frames amb cara visible, sabata millorada de 2 px a `F00`/`F13` i eliminació dels mitjons blancs en caminar/parat (`F00..F03`, `F12..F15`) mantenint-los exclusivament als salts, caigudes i animacions especials (`F04`, `F10`, `F11`, `F16`, `F19`, `F20`) fidelment a DOS.
+- **Elwood Clàssic (`assets/bbdata/ELWOOD.BIN`)**: cara canònica `F01`, cabell al clatell (Proposta 1) en tots els frames de perfil/ajupit/natació/noqueig, neteja del píxel blau entre patilla i boca, i definició de camisa+corbata i silueta a `F7`/`F8`/`F16`/`F19`/`F20`.
+- **Selecció de personatge (`DANCE20.BIN`)**: camisa blanca neta i corbata negra a `J0..J5` (eliminat el píxel negre residual fora de la cara), i cabell polit a `E10..E11`.
+- Verificació completa: `build.py` + `smoke_test.py --dsk-only` (`RESULTAT: OK`) i `build_dandanator.py` + `smoke_dandanator.py` (`DANDANATOR SMOKE PASS`).
+
+---
+
+### 21/12/2026 - Motor SFX 50 Hz per software (`classic-sfx`)
+
+- Nou mòdul `engine/sfx_classic.s` allotjat al tram lliure de `C1:0x7F5E..0x7FFF` (sense gastar codi resident a `_CODE`), integrat tant al DSK com a la ROM Dandanator.
+- **11 efectes de so 1:1 DOS**: salt, rebot/molla, cop al cap, recollida de vinil/objecte, bonus, malus, mal/dany, tir/projectil, palanca, xiulet/alarma i mort.
+- Arbitratge del Canal C sobre `PlayerAkg` (registres 4/5, 6, 7 i 10) i ducking automàtic (-3 passos als canals A/B) mentre sona un efecte.
+
+---
+
+### 18/12/2026 - Versió nativa CPC Dandanator Mini 512 KiB (`dandanator`)
+
+- Generador `tools/build_dandanator.py` i carregador Flash `engine/ddn_boot.s`, `engine/ddn_tramp.s` i `engine/assets_ddn.s` amb paritat binària ("0 deriva" respecte a `obj/bluesb.map`).
+- Verificació end-to-end a ZEsarUX (`tools/smoke_dandanator.py`): arrencada freda -> Splash -> Select -> Map -> L1..L6, moviment i recàrrega de `FRONT`.
+
+---
+
+### 16/12/2026 - Prellançament jugable complet dels 6 nivells
+
+- Completat el recorregut sencer dels 6 nivells (L1–L6), poliment de L1/L2/L3/L4/L6, màscara de reixes, sprites d'Elwood i publicació de `docs/FINAL.md`.
 
 ---
 

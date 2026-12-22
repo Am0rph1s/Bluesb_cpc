@@ -1,6 +1,6 @@
 # Guia d'Arquitectura i Estat del Projecte — Blues Brothers CPC
 
-> **Guia de manteniment** · 16/12/2026 · `fix-c1-l3-unlock` · [Referència tècnica final](FINAL.md)
+> **Guia de manteniment** · 22/12/2026 · `classic-sfx` · [Referència tècnica final](FINAL.md) · [Dandanator ROM](DANDANATOR.md)
 > **Repo**: https://github.com/Am0rph1s/Bluesb_cpc
 > **Target**: Amstrad CPC 6128 (128 KB), Z80 @ 4 MHz, Mode 0 (160×200, 16 colors), SDCC 4.5.0 + sdasz80, build Python 3, disc únic DSK de 180 KB.
 > Per al detall cronològic de sessions anteriors, consulta [`docs/CHANGELOG.md`](CHANGELOG.md).
@@ -9,17 +9,18 @@
 
 ## 1. Resum executiu
 
-Port 1:1 del clàssic de Titus Software per a CPC 6128. El joc inclou **6 nivells**, selector de personatge/mapa, introducció, final i banda sonora AKG, tot en un **sol disc de 180 KB**.
+Port 1:1 del clàssic de Titus Software per a CPC 6128. El joc inclou **6 nivells**, selector de personatge/mapa, introducció, final, banda sonora AKG i **11 efectes de so 1:1 DOS** (`engine/sfx_classic.s`), disponible tant en **disc de 180 KB (`bluesb.dsk`)** com en **cartutx CPC Dandanator Mini de 512 KiB (`bluesb_dandanator.rom`)**.
 
-### Prellançament · `74f590c`
+### Versió de llançament · `classic-sfx` (22/12/2026)
 
-L’autor ha completat el joc. A L4 la selecció d’enemics és deliberada i les proves de joc han confirmat el comportament del nivell. La [referència final](FINAL.md) recull els sis nivells, les adreces crítiques i els resultats de la prova de regressió a L1.
+L’autor ha completat el joc. S'han integrat el cartutx Dandanator Mini (12/32 slots usats, 320 KiB lliures, verificat de Splash a L6), el motor SFX 50 Hz per software a `C1:0x7F5E..0x7FFF` amb arbitratge de Canal C i ducking (-3 passos als canals A/B), i el poliment final de sprites Mode 0 (Jake amb boca blanca expressiva i mitjons fidels a DOS només en salts/caigudes/ball; Elwood amb cara, clatell i corbata unificats; animació de selecció neta).
 
 | Recurs | Ocupació | Marge |
 |---|---|---|
-| Disc | 175 blocs de fitxers i 2 de directori | 3 KiB |
-| Codi resident | 13.872 B | 208 B fins a les dades |
-| Codi C6 de L1 | 8.061 B | 131 B fins als fons |
+| Disc (`bluesb.dsk`) | 175 blocs de fitxers i 2 de directori | 3 KiB |
+| ROM Dandanator (`bluesb_dandanator.rom`) | 12/32 slots (512 KiB) | 320 KiB |
+| Codi resident (`_CODE`) | 14.060 B (`0x0100..0x37EC`) | 19 B fins a `0x3800` |
+| Codi C6 de L1 | 8.061 B (`0x5A00..0x797C`) | 131 B fins als fons |
 
 ---
 
@@ -81,10 +82,10 @@ Amb uns **45 ms de treball** durant l’scroll es perd el segon VBL. El fotogram
 | Rang | Contingut |
 |---|---|
 | `0x0038..` | Vector ISR IM1 (300 Hz; música a 50 Hz) |
-| `0x0100..0x372F` | Codi resident (`_CODE`), **13.872 B** |
-| `0x3730..0x37FF` | Marge de codi de **208 B** |
-| `0x3800..0x3D16` | Dades residents (`_DATA`), **1.303 B** |
-| `0x3D17..0x3D1E` | `_INITIALIZED` i `_INITIALIZER`, 4 B cadascun |
+| `0x0100..0x37EC` | Codi resident (`_CODE`), **14.060 B** |
+| `0x37ED..0x37FF` | Marge de codi de **19 B** |
+| `0x3800..0x3D17` | Dades residents (`_DATA`), **1.304 B** |
+| `0x3D18..0x3D1F` | `_INITIALIZED` i `_INITIALIZER`, 4 B cadascun |
 | `0x3D80..0x3D8F` | Canari de pila de 8 paraules `0xAA55` |
 | `0x3D90` fins a `SP=0x3FFE` | **622 B** de pila |
 
@@ -94,7 +95,7 @@ Resol les adreces de depuració a `obj/bluesb.map` després de cada compilació.
 
 | Banc | Layout actual | Funció |
 |---|---|---|
-| **C0 / C1** | AKG des de `0x4000`, HUD des de `0x4C01`, cançó i contingut variable des de `0x5000`, paràmetres a `0x7680`, FDC a `0x7800`, LVLCHS a `0x7C00` | Música, HUD, codi i càrrega |
+| **C0 / C1** | AKG des de `0x4000`, HUD des de `0x4C01`, cançó i contingut variable des de `0x5000`, paràmetres a `0x7680`, FDC a `0x7800`, LVLCHS a `0x7C00`, motor SFX a `0x7F5E..0x7FFF` | Música, HUD, SFX 50 Hz, codi i càrrega |
 | **C4** | FRONT i després tileset des de `0x4000` | Menús i gràfics del nivell |
 | **C5** | Mapa, sales, TRIG, codi i taula de salts a `0x7FE8` | Plataformes i interaccions |
 | **C6** | Memòria cau a `0x4C00..0x57FF`, dades a `0x5800..0x59FE`, codi L1 a `0x5A00..0x797C`, fons a `0x7A00..0x7FFF` | Enemics, projectils, col·lisions i còpia del HUD |

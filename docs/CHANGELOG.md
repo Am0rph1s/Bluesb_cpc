@@ -1,6 +1,40 @@
-﻿# Registre HistÃ²ric de Canvis â€” Blues Brothers CPC
+﻿# Registre Històric de Canvis — Blues Brothers CPC
 
-Aquest fitxer recull el detall cronolÃ²gic de les sessions i fites del projecte. Per a l'estat actual, regles i arquitectura vigent, consulta [`docs/HANDOFF.md`](HANDOFF.md).
+Aquest fitxer recull el detall cronològic de les sessions i fites del projecte. Per a l'estat actual, regles i arquitectura vigent, consulta [`docs/PLUS.md`](PLUS.md) i [`docs/HANDOFF.md`](HANDOFF.md).
+
+---
+
+### 22/12/2026 - Poliment final de sprites Plus i oclusió de reixat L1 (`plus`)
+
+- **Reixat en primer pla a L1**: implementada la màscara de diamant 8×4 exacta del tile 196 (`grate_diamond_lut` a `engine/plus_asic.s`) amb fase horitzontal d'1 px i vertical de 8 files.
+- **Jake i Elwood 15 colors DOS (`tools/gen_plus_assets.py`)**: camisa i corbata ombrejades (Proposta 3), clatell d'Elwood (Proposta 1), mitjons blancs unificats (`pen 15`), barbeta/boca i neteja final de `F03`, `F15` i `F27` de Jake, i animació de selecció (`DANCE20_P.BIN`).
+- **Verificació**: `build_plus.py` (`_CODE` 13.658 B, 422 B marge fins a `_DATA`) i `smoke_plus.py --model gx4000` passats.
+
+---
+
+### 21/12/2026 - Motor SFX per DMA ASIC i millores L4/caixes (`plus`)
+
+- **Motor SFX DMA ASIC (`tools/gen_plus_sfx.py`)**: 11 efectes 1:1 DOS empaquetats a `SFX_P.BIN` (Slot 29) i copiats a RAM base `0xC100..0xC7FF`, reproduïts pel Canal 0 DMA cap al PSG Canal C amb arbitratge a `PLY_AKG_Rom` (`0x7FF0`/`0x7FF1`) i ducking (-3 passos als canals A/B).
+- **Unificació de caixes i L4**: colors de caixes unificats entre fons i sprite als 6 nivells, i correcció de col·lisions de sostre/natació a L4.
+
+---
+
+### 19/12/2026 - Arquitectura universal 64K ROM-first i optimitzacions (`plus`)
+
+- Migració del cartutx `.CPR` a arquitectura **64 KiB ROM-first** compatible amb **GX4000**, **CPC 464+** i **CPC 6128+** (`engine/plus_boot.s`, `engine/plus_tramp.s`, `PLY_AKG_Rom`).
+- Optimitzacions de pujada de sprites ASIC (`_plus_stage`), actualització/dibuix d'enemics i blitting de tiles; importació dels tilesets editats del 6128 i conversió smart-fit de 15 colors d'Elwood.
+
+---
+
+### 18/12/2026 - Cartutx Full ASIC `.CPR` (`plus`)
+
+- Primera versió completa amb paletes 12-bit, 16 sprites per maquinari, Split-Screen HUD per `PRI` i Soft Scroll horitzontal `SSCR`, amb correccions d'scroll, tiles actius, ascensors i bloqueig de paleta del jugador a L1–L6.
+
+---
+
+### 16/12/2026 - Prellançament jugable complet dels 6 nivells
+
+- Completat el recorregut sencer dels 6 nivells (L1–L6), poliment L1–L6 i `docs/FINAL.md`.
 
 ---
 

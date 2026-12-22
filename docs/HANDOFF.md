@@ -1,25 +1,25 @@
 # Guia d'Arquitectura i Estat del Projecte — Blues Brothers CPC
 
-> **Guia de manteniment** · 16/12/2026 · `fix-c1-l3-unlock` · [Referència tècnica final](FINAL.md)
+> **Guia de manteniment** · 22/12/2026 · `plus` · [Arquitectura Plus / GX4000](PLUS.md)
 > **Repo**: https://github.com/Am0rph1s/Bluesb_cpc
-> **Target**: Amstrad CPC 6128 (128 KB), Z80 @ 4 MHz, Mode 0 (160×200, 16 colors), SDCC 4.5.0 + sdasz80, build Python 3, disc únic DSK de 180 KB.
+> **Target**: Amstrad GX4000 / CPC 464 Plus / CPC 6128 Plus (64 KiB RAM base ROM-first, ASIC, cartutx `.CPR` de 512 KiB), Z80 @ 4 MHz, SDCC 4.5.0 + sdasz80, build Python 3.
 > Per al detall cronològic de sessions anteriors, consulta [`docs/CHANGELOG.md`](CHANGELOG.md).
 
 ---
 
 ## 1. Resum executiu
 
-Port 1:1 del clàssic de Titus Software per a CPC 6128. El joc inclou **6 nivells**, selector de personatge/mapa, introducció, final i banda sonora AKG, tot en un **sol disc de 180 KB**.
+Port 1:1 del clàssic de Titus Software per a la gamma **Amstrad Plus** (**GX4000**, **CPC 464+** i **CPC 6128+**). El joc inclou **6 nivells**, selector de personatge/mapa, introducció, final, música AKG en ROM i **11 efectes de so 1:1 DOS per DMA ASIC**, tot en un **cartutx universal 64 KiB ROM-first (`bluesb_plus.cpr`, 512 KiB)**.
 
-### Prellançament · `74f590c`
+### Versió de llançament · `plus` (22/12/2026)
 
-L’autor ha completat el joc. A L4 la selecció d’enemics és deliberada i les proves de joc han confirmat el comportament del nivell. La [referència final](FINAL.md) recull els sis nivells, les adreces crítiques i els resultats de la prova de regressió a L1.
+Cartutx verificat als tres models (`gx4000`, `cpc464plus`, `cpc6128plus`) mitjançant `tools/smoke_plus.py`. L'especificació completa d'arquitectura, slots ROM, paginació ASIC, split-screen `PRI`, soft scroll `SSCR` i DMA SFX es troba a [`docs/PLUS.md`](PLUS.md).
 
 | Recurs | Ocupació | Marge |
 |---|---|---|
-| Disc | 175 blocs de fitxers i 2 de directori | 3 KiB |
-| Codi resident | 13.872 B | 208 B fins a les dades |
-| Codi C6 de L1 | 8.061 B | 131 B fins als fons |
+| Cartutx `.CPR` (`bluesb_plus.cpr`) | 30/32 slots (339,0 KiB reals) | 96 KiB (slots 25..28, 30..31) |
+| Codi resident (`_CODE`) | 13.658 B (`0x0100..0x365A`) | 422 B fins a `0x3800` |
+| Dades residents (`_DATA`) | 1.067 B (`0x3800..0x3C37`) | 967 B de pila fins a `SP=0x3FFE` |
 
 ---
 

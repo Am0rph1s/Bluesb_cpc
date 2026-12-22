@@ -19,7 +19,7 @@ Tot el codi específic Plus s'activa amb `-DPLUS_BUILD` sobre els fitxers compar
 
 | Franja RAM | Ús en temps d'execució | Detalls |
 | :--- | :--- | :--- |
-| `0x0000..0x3FFF` | Nucli resident + pila | `GAME_PLUS.BIN` `_CODE` (`0x0100..`), `_DATA` (`0x3800..`, inclou `_plus_stage` 256 B) i pila `SP = 0x3FFE`. |
+| `0x0000..0x3FFF` | Nucli resident + pila | `GAME_PLUS.BIN` `_CODE` (`0x0100..0x365A`, 13.658 B; 422 B de marge), `_DATA` (`0x3800..0x3C37`, 1.067 B, inclou `_plus_stage` 256 B) i pila (`SP = 0x3FFE`, 967 B lliures). |
 | `0x4000..0x7FFF` | RAM permanent 16 KiB + finestra ASIC | Ocultada temporalment per ASIC (`0x7FB8`) només en ràfegues curtes amb `DI`; `asic_exit` restaura `0x7FA0` sense tocar `0x7FCx`. |
 | `0x4000..0x7444` | `MAPC + ROOMSC + TRIGC` (o `f_bg0`/`f_bg1` en `FRONT`) | Descomprimits des del slot ROM del nivell amb ZX0; màx. L5 arriba a `0x7444`. |
 | `0x7480..0x74FF` | `_DATA` de `BANK5_PLUS` | Variables mutables de plataformes/cintes/actius (`0x7480..`). |
@@ -30,7 +30,7 @@ Tot el codi específic Plus s'activa amb `-DPLUS_BUILD` sobre els fitxers compar
 | `0x7D80..0x7DFF` | `_DATA` de `FRONT_PLUS` | Estat de les pantalles front (`0x7D80..`, 16 B). |
 | `0x7E80..0x7F79` | `PLY_AKG_ROM_Buffer` | Buffer RAM del reproductor AKG en mode ROM (`PLY_AKG_Rom = 1`, 250 B). |
 | `0x8000..0xBFFF` | VRAM de camp de joc i pantalles `FRONT` | Mai solapada per ASIC ni Upper ROM (`CRTC R12 = 0x20`, `_g_vram_base_hi = 0x80`). |
-| `0xC000..0xFFFF` | RAM base oculta (només escriptura CPU, lectura CRTC) | **HUD Split-Screen** fix a `0xC000` (fila 0) i `0xC050` (fila 1), `SSA = 0x3000`. |
+| `0xC000..0xFFFF` | RAM base oculta (només escriptura CPU, lectura CRTC/ASIC) | **HUD Split-Screen** fix a `0xC000` (fila 0) i `0xC050` (fila 1), `SSA = 0x3000`; i **streams DMA SFX** copiats a `0xC100..0xC7FF` (fins a 1.792 B). |
 
 ---
 
@@ -48,7 +48,8 @@ Tot el codi específic Plus s'activa amb `-DPLUS_BUILD` sobre els fitxers compar
 | `7..12` | `TILESETP0..5.BIN` (`0xC000`) dels nivells 1..6. |
 | `13..18` | Per nivell: `ENEMYCODE_PLUS` (`0xC000`), `ENEMIP1..6` (`0xE000`), `s_spawn` (`0xF000`), `LEVELCODE_PLUS` (`0xF100`), maquinària `ELEV/PRESS/SCAFFOLD/LIFT6` (`0xF680`), `GAMEOVER_P` (`0xFA00`). |
 | `19..24` | Per nivell: `BANK5_PLUS` (`0xC000`), `LEVELPARM` (`0xE000`), `PAL12` BG/SPR (`0xE0A0`/`0xE0C0`), punter `RTZX` (`0xE0E0`), `DOORS` (`0xE100`), `RESTORE` (`0xE180`), `ROOMRESTORE` (`0xE540`), `map_p.zx0` + `rt_p.zx0` (`0xE600`). |
-| `25..31` | **7 slots lliures (112 KiB)** disponibles per a futures ampliacions (p. ex. mostres DMA o nous efectes). |
+| `29` (`ROM_SLOT_SFX`) | `SFX_P.BIN`: taula d'11 entrades (44 B) + seqüències DMA ASIC (copiat a RAM base `0xC100..0xC7FF` en arrencar). |
+| `25..28`, `30..31` | **Slots lliures** (96 KiB disponibles; 30/32 slots usats, 339,0 KiB de dades reals). |
 
 ---
 
@@ -67,14 +68,15 @@ Tot el codi específic Plus s'activa amb `-DPLUS_BUILD` sobre els fitxers compar
 
 - **ASIC (`engine/plus_asic.s`)**: quan `OUT (0x7F00), 0xB8` mapeja l'ASIC a `0x4000..0x7FFF`, `_plus_stage` (256 B) resideix dins del `_DATA` resident (`0x3800..0x3FFF`) i l'upload copia de ROM (`0xC000..0xFFFF`) cap a `_plus_stage` amb `EI` i tot seguit fa 16 ràfegues curtes de 16 B (`DI`) cap a la VRAM ASIC (`0x4000 + slot*256`). En sortir (`asic_exit`), es limita a `0x7FA0` sense tocar `0x7FCx`.
 - **Música AKG en ROM (`engine/mus_plus.s` + `tools/akg_rasm2sdas.py`)**: usa `PLY_AKG_Rom = 1` amb buffer de 250 B a RAM (`0x7E80..0x7F79`). La ISR crida `_mus_play` preservant el slot ROM del nivell (`_g_bank`) mentre selecciona temporalment `_g_rom_mus_slot` (`5` o `6`).
+- **Motor SFX per DMA ASIC (`tools/gen_plus_sfx.py` + `SFX_P.BIN` al Slot 29)**: 11 efectes 1:1 DOS generats com a seqüències DMA de 16 bits (`LOAD 0x0Rvv`, `PAUSE 0x1NNN`, `STOP 0x4020`) copiades a RAM base `0xC100..0xC7FF`. S'executen pel Canal 0 DMA cap al PSG Canal C, amb arbitratge a `PLY_AKG_Rom` (`0x7FF0` frames restants, `0x7FF1` bits de mescla R7) i ducking automàtic de `-3` passos als canals A i B.
 - **Control GX4000 (`engine/front.c` + `src/main.c`)**: les pantalles `FRONT` accepten tant teclat (`Space`/`Enter`) com joystick (`Joy0_Fire1`/`Joy0_Fire2`, `Joy0_Left`/`Joy0_Right`).
 
 ---
 
 ## 5. Paletes de 12 bits, Sprites Maquinari, Split HUD i Soft Scroll
 
-- **Paletes 12-bit**: `SPLASH_P`, `SELECT_P`, `MAP_P`, `HUD_P` i `LEVEL_BG_<n>` / `LEVEL_SPR_<n>` (4.096 colors DOS little-endian `(RB, 0G)`).
-- **16 Sprites Maquinari**: `0..1` jugador (`JAKE_P`/`ELWOOD_P` al slot `4`), `2..3` objectes portats (`EXTRA_P`), `4..13` fins a 5 enemics visibles (`ENEMIP1..6` al slot `13+lvl`), `14` projectil, `15` bombolla sota l'aigua. Al nivell 1, `_plus_spr_upload` emmascara la reixa directament dins `_plus_stage`.
+- **Paletes 12-bit**: `SPLASH_P`, `SELECT_P`, `MAP_P`, `HUD_P` i `LEVEL_BG_<n>` / `LEVEL_SPR_<n>` (4.096 colors DOS little-endian `(RB, 0G)`). Paleta del jugador bloquejada i coherent als 6 nivells, i colors de caixes unificats entre fons i sprite per nivell.
+- **16 Sprites Maquinari**: `0..1` jugador (`JAKE_P`/`ELWOOD_P` al slot `4`, amb conversió 15 colors DOS, camisa/corbata ombrejada i mitjons blancs unificats), `2..3` objectes portats (`EXTRA_P`), `4..13` fins a 5 enemics visibles (`ENEMIP1..6` al slot `13+lvl`), `14` projectil, `15` bombolla sota l'aigua. Al nivell 1, `_plus_spr_upload` (`engine/plus_asic.s`) aplica en temps real la **màscara de reixat diamant 8×4** (`grate_diamond_lut: 0x22, 0x55, 0x55, 0x88, 0x88, 0x55, 0x55, 0x22`) amb fase horitzontal d'1 px (`rrc l`) i vertical de 8 files.
 - **Split-Screen HUD (`engine/isr_plus.s`, `src/hud_bank.c`)**: el joc escriu el HUD a RAM base `0xC000`/`0xC050` (`SSA = 0x3000`, sota la Upper ROM) i la ISR dual `PRI = 158 <-> 178` alterna paleta HUD (`SSCR = 0`) i paleta de camp (`_g_plus_sscr`).
 - **Soft Scroll Horitzontal (`SSCR 0x6804`)**: commit en dues fases (pre-pintat vertical amb `old_x4` abans del camp, espera `PRI = 178`, i commit atomic al blanking sobre VRAM `0x8000`) mantenint 40 columnes netes sense solapaments.
 

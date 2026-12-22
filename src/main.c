@@ -930,9 +930,9 @@ static void player_physics_step(i16 belt_push, u8 climbing, u8 jump, u8 crouch) 
             u8 fl;
             s_ps_col = (u16)((next_px + 11) >> 3);
             fl = tile_flags(s_ps_col, s_ps_feet_row);
-            if (!s_ps_crouch) {
+            if (!s_ps_crouch || s_ps_climbing == 2) {
                 if (s_ps_head_row != s_ps_feet_row) fl |= tile_flags(s_ps_col, s_ps_head_row);
-                if (s_ps_climbing != 4) fl |= tile_flags(s_ps_col, s_ps_top_row);
+                if (!s_ps_crouch && s_ps_climbing != 4 && s_ps_climbing != 2) fl |= tile_flags(s_ps_col, s_ps_top_row);
             }
             if (fl & 1) {
                 s_vx = 0;
@@ -944,9 +944,9 @@ static void player_physics_step(i16 belt_push, u8 climbing, u8 jump, u8 crouch) 
             u8 fl;
             s_ps_col = (u16)((next_px + 4) >> 3);
             fl = tile_flags(s_ps_col, s_ps_feet_row);
-            if (!s_ps_crouch) {
+            if (!s_ps_crouch || s_ps_climbing == 2) {
                 if (s_ps_head_row != s_ps_feet_row) fl |= tile_flags(s_ps_col, s_ps_head_row);
-                if (s_ps_climbing != 4) fl |= tile_flags(s_ps_col, s_ps_top_row);
+                if (!s_ps_crouch && s_ps_climbing != 4 && s_ps_climbing != 2) fl |= tile_flags(s_ps_col, s_ps_top_row);
             }
             if (fl & 2) {
                 s_vx = 0;
@@ -1072,19 +1072,23 @@ static void player_physics_step(i16 belt_push, u8 climbing, u8 jump, u8 crouch) 
                     s_ground_elevator = -1;
                 }
             } else if (s_vy < 0) {
+                u8 hit = 0;
                 s_drop_climb = 0;
                 u16 r = s_ps_prev_head;
                 u8 n = 0;
                 s_ps_head_row = (s_ps_py >= 3) ? (u16)(((s_ps_py + 29) >> 4) - 2) : 0;
                 while (r >= s_ps_head_row && n < 4) {
-                    if (is_ceiling_solid(s_ps_c_mid1, r)) {
+                    if (is_ceiling_solid(s_ps_c_mid1, r) ||
+                        (s_ps_c_mid2 != s_ps_c_mid1 && is_ceiling_solid(s_ps_c_mid2, r))) {
                         s_ps_head_row = r;
+                        hit = 1;
                         break;
                     }
                     if (r == 0) break;
                     r--; n++;
                 }
-                if (is_ceiling_solid(s_ps_c_mid1, s_ps_head_row)) {
+                if (hit || is_ceiling_solid(s_ps_c_mid1, s_ps_head_row) ||
+                    (s_ps_c_mid2 != s_ps_c_mid1 && is_ceiling_solid(s_ps_c_mid2, s_ps_head_row))) {
                     i16 snap_py = (i16)(((s_ps_head_row + 1) << 4) + 2);
                     i16 prev_py = (i16)(s_ps_prev_feet - PH);
                     s_ps_py = (snap_py > prev_py) ? prev_py : snap_py;
@@ -1900,8 +1904,10 @@ void main(void) {
                     u8 gh = (!s_carry_state && g_grate_enable)
                         ? (u8)(0x80 | ((g_grate_phase_x & 1) << 6) | ((g_grate_left & 7) << 3) | (g_grate_right & 7))
                         : 0;
-                    plus_put_c7_slot(2, (const u8*)0xF800u, (i16)(cx - cam_x), (i16)(cy - cam_y), 16,
-                                     0, gf, &s_plus_carry_key[0], 0x20u, &s_plus_carry_grate, gh);
+                    plus_put_c7_slot(2, (const u8*)(0xFAE0u + ((u16)g_map_level << 7)),
+                                     (i16)(cx - cam_x), (i16)(cy - cam_y), 16,
+                                     0, gf, &s_plus_carry_key[0], (u16)(0x20u + g_map_level),
+                                     &s_plus_carry_grate, gh);
                 }
                 plus_spr_hide(3);
             } else if (s_carry_kind == 2) {

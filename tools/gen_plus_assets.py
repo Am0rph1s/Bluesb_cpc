@@ -623,6 +623,10 @@ def build_front_plus(spr_frames):
                 p1 = px[y][xm * 2 + 1] if (xm * 2 + 1) < w else 0
                 v = pick_dos_spr_pixel(p0, p1)
                 cv[sy][xm] = sel_spr_map.get(v, 15 if v else None)
+        if idx in (0x21, 0x23, 0x24):
+            cv[10][10] = None
+        elif idx == 0x22:
+            cv[10][11] = None
         for y in range(30):
             for xb in range(0, 16, 2):
                 a, b = cv[y][xb], cv[y][xb + 1]
@@ -951,10 +955,24 @@ def build_enemies_plus(level_bg_pals):
     raw_cells.append(cells6)
 
     # Construeix LEVEL_SPR_0..5.PAL12 amb els 9 pens de Jake/Elwood fixats a MAG.CK1 i
-    # els 6 pens restants dedicats als colors unics d'enemics de cada nivell + remap
+    # els 6 pens restants dedicats als colors unics d'enemics (i caixes) de cada nivell + remap
     mag_pal = level_bg_pals[0]
     level_spr_pals = []
+    crate_boxes = []
     for lid in range(6):
+        trig_data = open(os.path.join(BBDATA, f"TRIGC{lid}.BIN"), "rb").read()
+        t_crate = next((i for i in range(len(trig_data) // 5) if trig_data[i * 5] == 5), 19)
+        ts_data = open(os.path.join(OUT_DIR, f"TILESETP{lid}.BIN"), "rb").read()
+        tile_bytes = ts_data[t_crate * 64:(t_crate + 1) * 64]
+        crate_grid = []
+        for y in range(16):
+            crow = []
+            for xb in range(4):
+                b = tile_bytes[y * 4 + xb]
+                crow.append(((b >> 7) & 1) | (((b >> 3) & 1) << 1) | (((b >> 5) & 1) << 2) | (((b >> 1) & 1) << 3))
+                crow.append(((b >> 6) & 1) | (((b >> 2) & 1) << 1) | (((b >> 4) & 1) << 2) | ((b & 1) << 3))
+            crate_grid.append(crow)
+
         if lid == 0:
             spr_pal = list(mag_pal)
             final_cells = raw_cells[0]
@@ -968,6 +986,10 @@ def build_enemies_plus(level_bg_pals):
                 for b in cell_bytes:
                     counts[(b >> 4) & 0xF] += 1
                     counts[b & 0xF] += 1
+            for crow in crate_grid:
+                for p in crow:
+                    if p != 0:
+                        counts[p] += 8
             counts[0] = 0
 
             spr_pal = [(0, 0, 0)] * 16
@@ -1011,10 +1033,28 @@ def build_enemies_plus(level_bg_pals):
                 for ci, cb in enumerate(raw_cells[lid])
             ]
 
+        black_pen = min(range(1, 16), key=lambda k: _rgb12_dist2((0, 0, 0), spr_pal[k]))
+        crate_lut = [black_pen] + [
+            min(range(1, 16), key=lambda k: _rgb12_dist2(level_bg_pals[lid][p], spr_pal[k]))
+            for p in range(1, 16)
+        ]
+        crate_err = max(
+            (_rgb12_dist2(level_bg_pals[lid][p], spr_pal[crate_lut[p]]) ** 0.5)
+            for crow in crate_grid for p in crow if p != 0
+        ) if any(p != 0 for crow in crate_grid for p in crow) else 0.0
+        crate_box = [[crate_lut[p] for p in crow] + [0] * 8 for crow in crate_grid]
+        crate_boxes.append(pack_nibble_box(crate_box))
+
         level_spr_pals.append(spr_pal)
         open(os.path.join(OUT_DIR, f"LEVEL_SPR_{lid}.PAL12"), "wb").write(rgb12_to_asic_bytes(spr_pal[1:]))
         open(os.path.join(OUT_DIR, f"ENEMIP{lid+1}.BIN"), "wb").write(b"".join(final_cells))
-        print("ENEMIP%d: 4096 B, avg_rgb_err=%.2f" % (lid + 1, avg_err))
+        print("ENEMIP%d: 4096 B, avg_rgb_err=%.2f, crate_t=%d max_err=%.2f" %
+              (lid + 1, avg_err, t_crate, crate_err))
+    extra_path = os.path.join(OUT_DIR, "EXTRA_P.BIN")
+    extra_base = open(extra_path, "rb").read()[:736]
+    assert len(extra_base) == 736
+    open(extra_path, "wb").write(extra_base + b"".join(crate_boxes))
+    print("EXTRA_P: %d B (base 736 + 6x128 caixes)" % (736 + 6 * 128))
     return level_spr_pals
 
 

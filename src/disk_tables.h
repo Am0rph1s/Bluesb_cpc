@@ -22,14 +22,14 @@ static const u8 g_jake_chs[16] = {
     0x0D,0xC6,0x0D,0xC7,0x0D,0xC8,0x0D,0xC9,0x0E,0xC1,0x0E,0xC2,
     0x0E,0xC3,0x0E,0xC4,
 };
-static const DiskFileDesc g_file_jake = { 3092, 8, g_jake_chs };
-#define CRC_JAKE 0x24CA
+static const DiskFileDesc g_file_jake = { 3089, 8, g_jake_chs };
+#define CRC_JAKE 0xB3FF
 
 static const u8 g_elwood_chs[12] = {
     0x0E,0xC5,0x0E,0xC6,0x0E,0xC7,0x0E,0xC8,0x0E,0xC9,0x0F,0xC1,
 };
-static const DiskFileDesc g_file_elwood = { 2932, 6, g_elwood_chs };
-#define CRC_ELWOOD 0x249A
+static const DiskFileDesc g_file_elwood = { 2934, 6, g_elwood_chs };
+#define CRC_ELWOOD 0x25CA
 
 #define CRC_L1WORLD 0xFD8E
 

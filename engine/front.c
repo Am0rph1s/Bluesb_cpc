@@ -342,8 +342,9 @@ static const u8 f_eb[52] = {
 };
 static volatile u8 f_jt, f_et, f_step, f_lj, f_le;
 // Direccio premuda? bit0=esquerra, bit1=dreta (actiu-alt). Joy0 L/R
-// (linia 9, bits 2/3 = 0x0409/0x0809) + fletxes (dreta linia 0 bit 1,
-// esquerra linia 1 bit 0). Mateix read_keyline_e nau_dx + DI atomic.
+// (linia 9, bits 2/3 = 0x0409/0x0809), fletxes (dreta linia 0 bit 1,
+// esquerra linia 1 bit 0) i K/L (linia 4, bit 5 esquerra / bit 4 dreta).
+// Mateix read_keyline_e nau_dx + DI atomic.
 static u8 f_dir_mask(void) {
     f_dres = 0;
     __asm
@@ -367,9 +368,19 @@ static u8 f_dir_mask(void) {
 00023$: ld      e, #1             ;; fletxa esquerra (linia 1, bit 0)
         call    00020$
         bit     0, a
-        jr      nz, 00024$
+        jr      nz, 00027$
         ld      hl, #_f_dres
         set     0, (hl)
+00027$: ld      e, #4             ;; Key_K (bit 5 = esquerra), Key_L (bit 4 = dreta)
+        call    00020$
+        bit     5, a
+        jr      nz, 00028$
+        ld      hl, #_f_dres
+        set     0, (hl)
+00028$: bit     4, a
+        jr      nz, 00024$
+        ld      hl, #_f_dres
+        set     1, (hl)
 00024$: ei
         jr      00025$
 00020$: ;; read_keyline_e (copia local: etiquetes per-funcio en SDCC)

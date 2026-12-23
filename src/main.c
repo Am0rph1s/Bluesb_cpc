@@ -1528,13 +1528,13 @@ void main(void) {
 
         cpct_scanKeyboard_f();
 #define KEY_DOWN(k) ((u8)(~cpct_keyboardStatusBuffer[(u8)(k)] & (u8)((u16)(k) >> 8)))
-        if (KEY_DOWN(Key_CursorLeft) || KEY_DOWN(Key_Q) || KEY_DOWN(Joy0_Left))  { s_mn_move = -1; g_face = 1; }
-        if (KEY_DOWN(Key_CursorRight) || KEY_DOWN(Key_S) || KEY_DOWN(Joy0_Right)) { s_mn_move = +1; g_face = 0; }
-        if (KEY_DOWN(Key_Space) || KEY_DOWN(Key_X) || KEY_DOWN(Joy0_Fire1) || KEY_DOWN(Joy0_Fire2)) { s_mn_grab = 1; }
-        if (KEY_DOWN(Key_CursorDown) || KEY_DOWN(Key_Z) || KEY_DOWN(Joy0_Down))  { s_mn_crouch = 1; }
+        if (KEY_DOWN(Key_CursorLeft) || KEY_DOWN(Key_K) || KEY_DOWN(Joy0_Left))  { s_mn_move = -1; g_face = 1; }
+        if (KEY_DOWN(Key_CursorRight) || KEY_DOWN(Key_L) || KEY_DOWN(Joy0_Right)) { s_mn_move = +1; g_face = 0; }
+        if (KEY_DOWN(Key_Space) || KEY_DOWN(Joy0_Fire1)) { s_mn_grab = 1; }
+        if (KEY_DOWN(Key_CursorDown) || KEY_DOWN(Key_A) || KEY_DOWN(Joy0_Down))  { s_mn_crouch = 1; }
         {
-            s_mn_up_key = (u8)(KEY_DOWN(Key_CursorUp) || KEY_DOWN(Joy0_Up));
-            if (s_mn_up_key && !s_mn_grab) { s_mn_jump = 1; }
+            s_mn_up_key = (u8)(KEY_DOWN(Key_CursorUp) || KEY_DOWN(Key_Q) || KEY_DOWN(Joy0_Up));
+            if ((s_mn_up_key && !s_mn_grab) || KEY_DOWN(Joy0_Fire2)) { s_mn_jump = 1; }
 
             // 1:1 DOS Door Trigger: SPACE + UP (level.c:1210)
             if (s_mn_grab && s_mn_up_key && !s_up_prev && !s_climb_prev) {

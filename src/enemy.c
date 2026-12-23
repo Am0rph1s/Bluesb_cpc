@@ -295,6 +295,10 @@ static i16 en2_fall(Enemy* e, i16 y, u8 kind) {
     return y;
 }
 
+// en2_next_active scans the 26 packed 9-byte spawn records at 0x4B14.
+typedef char spawn_layout_check[(sizeof(Spawn) == 9 && ENEMY_N == 26) ? 1 : -1];
+extern u8 en2_next_active(u8 first);
+
 void en2_update(void) {
     u8 i;
     g_en_view_x = (i16)(g_cam_x4 << 2);
@@ -303,15 +307,12 @@ void en2_update(void) {
     g_en_jake_y = (i16)(s_py8 >> 3);
     g_en_overlap = 0;
 
-    Enemy* e = s_enemies;
-    const Spawn* sp = s_spawn;
     g_en_act_xmin = (i16)(g_en_view_x - 78);
     g_en_act_ymin8 = (i16)((g_en_view_y - 132) << 3);
 
-    for (i = 0; i < ENEMY_N; i++, e++, sp++) {
-        if ((u16)(sp->x - g_en_act_xmin) > 300 ||
-            (u16)(sp->y8 - g_en_act_ymin8) > (450 << 3))
-            continue;
+    for (i = en2_next_active(0); i < ENEMY_N; i = en2_next_active(i + 1)) {
+        Enemy* e = &s_enemies[i];
+        const Spawn* sp = &s_spawn[i];
 
         // M1 v6: marca si aquest enemic trepitja la caixa del Jake.
         // Coordenades de MON pels dos (g_en_jake_x/y = s_px8>>3/s_py8>>3):

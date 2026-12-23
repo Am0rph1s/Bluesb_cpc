@@ -12,7 +12,7 @@ static const DiskFileDesc g_file_front = { 2608, 6, g_front_chs };
 
 #define CRC_FSPLASH 0xDBC8
 
-#define CRC_MUSBANK 0x7C59
+#define CRC_MUSBANK 0xA4A2
 
 #define CRC_FSELECT 0x0C41
 
@@ -33,7 +33,7 @@ static const DiskFileDesc g_file_elwood = { 2894, 6, g_elwood_chs };
 
 #define CRC_L1WORLD 0xFD8E
 
-#define CRC_L1ENEMI 0x5239
+#define CRC_L1ENEMI 0x21C3
 
 #define CRC_L2WORLD 0xFFB7
 

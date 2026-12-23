@@ -71,16 +71,18 @@ _render_tile_fast::
     add     a, d
     ld      d, a                ;; DE = base page + byte offset, RA=0
 _render_tile_fast_de:
+    ;; Tile alineat a 64 B. Offset maxim 34 + 29 = 63:
+    ;; la lectura no canvia de pagina de 256 B, fins i tot a 0x7FC0.
     .rept 7
     ld      a, (hl)
     ld      (de), a
-    inc     hl
+    inc     l
     inc     e
     ld      a, (hl)
     ld      (de), a
-    inc     hl
-    inc     hl
-    inc     hl
+    inc     l
+    inc     l
+    inc     l
     dec     e
     ld      a, d
     add     a, #8
@@ -88,7 +90,7 @@ _render_tile_fast_de:
     .endm
     ld      a, (hl)
     ld      (de), a
-    inc     hl
+    inc     l
     inc     e
     ld      a, (hl)
     ld      (de), a

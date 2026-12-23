@@ -455,6 +455,65 @@ sk_save$:
 _s_en_visible:
     .ds     32
 
+    .globl _g_en_act_xmin, _g_en_act_ymin8
+;; SDCCCALL(1): A = primer index, retorna A = index actiu o 26.
+;; Spawn[26] ocupa 0x4B14..0x4BFD. Les restes son de 16 bits sense signe.
+_en2_next_active::
+    cp      #26
+    ret     nc
+    ld      c, a
+    add     a, a
+    add     a, a
+    add     a, a
+    add     a, c
+    add     a, #0x14
+    ld      l, a
+    ld      h, #0x4B
+    ld      de, (_g_en_act_xmin)
+next_x$:
+    ld      a, (hl)
+    sub     e
+    ld      b, a
+    inc     l
+    ld      a, (hl)
+    sbc     a, d
+    jr      z, check_y$
+    dec     a
+    jr      nz, skip_x$
+    ld      a, b
+    cp      #45                 ;; 0x012C = 300 inclos
+    jr      nc, skip_x$
+check_y$:
+    push    de
+    ld      de, (_g_en_act_ymin8)
+    inc     l
+    ld      a, (hl)
+    sub     e
+    ld      b, a
+    inc     l
+    ld      a, (hl)
+    sbc     a, d
+    pop     de
+    cp      #14
+    jr      c, found$
+    jr      nz, skip_y$
+    ld      a, b
+    cp      #17                 ;; 0x0E10 = 450 * 8 inclos
+    jr      c, found$
+skip_y$:
+    dec     l
+    dec     l
+skip_x$:
+    inc     c
+    ld      a, l
+    add     a, #8
+    ld      l, a
+    cp      #0xFE
+    jr      nz, next_x$
+found$:
+    ld      a, c
+    ret
+
 ;; Scratch lineal per a la copia HUD amb wrap: una fila de 80 B i els
 ;; inici de font/desti per avançar exactament 0x800 a la seguent scanline.
 s_hud_copy_buf:

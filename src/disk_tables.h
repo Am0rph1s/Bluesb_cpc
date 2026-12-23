@@ -28,8 +28,8 @@ static const DiskFileDesc g_file_jake = { 3076, 8, g_jake_chs };
 static const u8 g_elwood_chs[12] = {
     0x0E,0xC5,0x0E,0xC6,0x0E,0xC7,0x0E,0xC8,0x0E,0xC9,0x0F,0xC1,
 };
-static const DiskFileDesc g_file_elwood = { 2934, 6, g_elwood_chs };
-#define CRC_ELWOOD 0x25CA
+static const DiskFileDesc g_file_elwood = { 2947, 6, g_elwood_chs };
+#define CRC_ELWOOD 0x4CE1
 
 #define CRC_L1WORLD 0xFD8E
 

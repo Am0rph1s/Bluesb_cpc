@@ -53,8 +53,9 @@ static u8 f_fkey_pressed(void) {
         jr      z, 00011$
         ld      e, #9
         call    00010$
-        and     #0x10             ;; Joy0_Fire1 = 0x1009 (actiu-baix)
-        jr      nz, 00012$
+        and     #0x30             ;; Joy0_Fire1 (bit 4) o Joy0_Fire2 (bit 5), actiu-baix
+        cp      #0x30
+        jr      z, 00012$
 00011$: ld      hl, #_f_fkres
         inc     (hl)              ;; premut -> 1
         jr      00012$
@@ -346,9 +347,19 @@ static u8 f_dir_mask(void) {
 00023$: ld      e, #1             ;; fletxa esquerra (linia 1, bit 0)
         call    00020$
         bit     0, a
-        jr      nz, 00024$
+        jr      nz, 00027$
         ld      hl, #_f_dres
         set     0, (hl)
+00027$: ld      e, #4             ;; Key_K (bit 5 = esquerra), Key_L (bit 4 = dreta)
+        call    00020$
+        bit     5, a
+        jr      nz, 00028$
+        ld      hl, #_f_dres
+        set     0, (hl)
+00028$: bit     4, a
+        jr      nz, 00024$
+        ld      hl, #_f_dres
+        set     1, (hl)
 00024$: ei
         jr      00025$
 00020$: ;; read_keyline_e (copia local: etiquetes per-funcio en SDCC)

@@ -44,7 +44,7 @@ def load_symbols():
 
 class Zrcp:
     KEY_SPACE = 128
-    KEY_S = 115  # Key_S = move right in main.c
+    KEY_RIGHT = 143  # Key_CursorRight = move right in main.c
 
     def __init__(self, port):
         import socket
@@ -283,9 +283,9 @@ def run_smoke(out_path):
         print("  [OK] Level 1 carregat: px8=%d py8=%d (start=%d,%d)" % (px0, py0, spx * 8, spy * 8), flush=True)
 
         # 5. Level 1 horizontal movement check
-        z.hold_start(Zrcp.KEY_S)
+        z.hold_start(Zrcp.KEY_RIGHT)
         time.sleep(0.75)
-        z.hold_end(Zrcp.KEY_S)
+        z.hold_end(Zrcp.KEY_RIGHT)
         time.sleep(0.15)
         px1 = z.r16(a_px8)
         assert z.r8(a_magic) == MAGIC and px1 > px0 + 16, "Moviment L1 insuficient (%d -> %d)" % (px0, px1)

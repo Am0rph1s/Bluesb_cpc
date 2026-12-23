@@ -95,6 +95,21 @@ Amb uns **45 ms de treball** durant l’scroll es perd el segon VBL. El fotogram
 
 ---
 
+## Controls
+
+| Acció | Teclat | Joystick (Port 0) |
+|---|---|---|
+| **Esquerra** *(joc i selecció)* | `Fletxa Esquerra` o `K` | Esquerra |
+| **Dreta** *(joc i selecció)* | `Fletxa Dreta` o `L` | Dreta |
+| **Amunt / Saltar / Escales / Nedar** | `Fletxa Amunt` o `Q` | Amunt |
+| **Avall / Ajupir-se / Escales / Nedar** | `Fletxa Avall` o `A` | Avall |
+| **Salt dedicat** | — | **Foc 2** |
+| **Acció / Confirmar menú** | `Espai` | **Foc 1** *(i Foc 2 als menús)* |
+| **Entrar per una porta** | `Espai` + `Fletxa Amunt` / `Q` | `Foc 1` + `Amunt` |
+| **Pausa** | `P` | — |
+
+---
+
 ## Compilació
 
 Requisits: Windows, Python 3, SDCC 4.5.0, sdasz80 i .NET/C# per a l'accelerador ZX0 natiu.

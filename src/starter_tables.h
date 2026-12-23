@@ -5,11 +5,11 @@
 // Generat per tools/build.py. NO EDITAR.
 #define GAME_START 0x1511
 #define GAME_LEN 15392
-#define GAME_CRC 0x407E
+#define GAME_CRC 0x02E1
 #define FDC_LEN 913
 #define CRC_FDC 0x4B66
 #define FRONT_LEN 2608
-#define CRC_FRONT 0x512D
+#define CRC_FRONT 0xDD06
 #define MUS_LEN 8576
 #define CRC_MUS 0x7C59
 // HOLD musica ISR (_g_mus_hold del GAME): el starter el neteja a

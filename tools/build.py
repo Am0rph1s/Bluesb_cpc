@@ -798,37 +798,21 @@ def build_enemybank(force, level_idx=None):
                 max_length=en_code_l)
     frames_path = ENEMY_FRAMES if level_idx in (None, 0) else \
         os.path.join(PROJ, "assets", "bbdata", "ENEMI%d.BIN" % (level_idx + 1))
-    if level_idx == 1:
-        gen2 = os.path.join(PROJ, "tools", "gen_enemy2_frames.py")
-        sqv2 = os.path.join(PROJ, "assets", "bbdata", "ENEMI2.SQV")
-        if force or is_stale(frames_path, [gen2, sqv2]):
-            run([sys.executable, gen2])
-            mark_fresh(frames_path, [gen2, sqv2])
-    if level_idx == 2:
-        gen3 = os.path.join(PROJ, "tools", "gen_enemy3_frames.py")
-        sqv3 = os.path.join(PROJ, "assets", "bbdata", "ENEMI3.SQV")
-        if force or is_stale(frames_path, [gen3, sqv3]):
-            run([sys.executable, gen3])
-            mark_fresh(frames_path, [gen3, sqv3])
-    if level_idx == 3:
-        gen4 = os.path.join(PROJ, "tools", "gen_enemy4_frames.py")
-        sqv4 = os.path.join(PROJ, "assets", "bbdata", "ENEMI4.SQV")
-        edit4 = os.path.join(PROJ, "graphics_edit", "level4_sewers", "edit", "enemies_cpc.png")
-        if not (os.path.exists(edit4) and os.path.exists(frames_path)) and (force or is_stale(frames_path, [gen4, sqv4])):
-            run([sys.executable, gen4])
-            mark_fresh(frames_path, [gen4, sqv4])
-    if level_idx == 4:
-        gen5 = os.path.join(PROJ, "tools", "gen_enemy5_frames.py")
-        sqv5 = os.path.join(PROJ, "assets", "bbdata", "ENEMI5.SQV")
-        if force or is_stale(frames_path, [gen5, sqv5]):
-            run([sys.executable, gen5])
-            mark_fresh(frames_path, [gen5, sqv5])
-    if level_idx == 5:
-        gen6 = os.path.join(PROJ, "tools", "gen_enemy6_frames.py")
-        sqv6 = os.path.join(PROJ, "assets", "bbdata", "ENEMI6.SQV")
-        if force or is_stale(frames_path, [gen6, sqv6]):
-            run([sys.executable, gen6])
-            mark_fresh(frames_path, [gen6, sqv6])
+    _edit_enemy_dirs = {
+        1: "level2_factory",
+        2: "level3_prison",
+        3: "level4_sewers",
+        4: "level5_city",
+        5: "level6_concert",
+    }
+    if level_idx in _edit_enemy_dirs:
+        n = level_idx + 1
+        gen_n = os.path.join(PROJ, "tools", "gen_enemy%d_frames.py" % n)
+        sqv_n = os.path.join(PROJ, "assets", "bbdata", "ENEMI%d.SQV" % n)
+        edit_n = os.path.join(PROJ, "graphics_edit", _edit_enemy_dirs[level_idx], "edit", "enemies_cpc.png")
+        if not (os.path.exists(edit_n) and os.path.exists(frames_path)) and (force or is_stale(frames_path, [gen_n, sqv_n])):
+            run([sys.executable, gen_n])
+            mark_fresh(frames_path, [gen_n, sqv_n])
     frames = open(frames_path, "rb").read()
     code = open(code_path, "rb").read()
     assert len(frames) % 512 == 0 and len(frames) // 512 >= 14, len(frames)

@@ -141,7 +141,7 @@ extern void zx0_decompress(const void* src, void* dst);
 // Modul 6 sense `%` (car): inc + cp 6 + jr nz + xor a, com a sentencia
 // (evita la doble avaluacio del ternari, que feia créixer 64 B el C6).
 #define EN2_NEXT(v) do { (v)++; if ((v) == ENEMY_CACHE_SLOTS) (v) = 0; } while (0)
-static u8 s_cache_who[ENEMY_CACHE_SLOTS];
+u8 s_cache_who[ENEMY_CACHE_SLOTS];
 static u8 s_cache_next;
 // Retorna la cela 'cell', girada horitzontalment si flip != 0. Les celes
 // girades es cachegen igual que les normals (clau = cell | 0x80), aixi que
@@ -149,16 +149,9 @@ static u8 s_cache_next;
 // a la cache. Si cal girar i no tenim la versio oposada, es descomprimeix
 // la cela font a un slot lliure de la cache (t) i es gira directament
 // cap al slot de desti s. El slot t queda registrat amb cell (sense flip).
-static const u8* en2_cell(u8 cell, u8 flip) {
-    u8 s, key, opp;
-    if (cell >= ENEMY_CELLS) cell = 0;
-    key = flip ? (u8)(cell | 0x80) : cell;
-    opp = 0xFF;
-    for (s = 0; s < ENEMY_CACHE_SLOTS; s++) {
-        if (s_cache_who[s] == key)
-            goto found;
-        if (s_cache_who[s] == (u8)(key ^ 0x80)) opp = s;
-    }
+extern const u8* en2_cell(u8 cell, u8 flip);
+const u8* en2_cell_miss(u8 key, u8 opp) {
+    u8 s, cell = key & 15;
     s = s_cache_next;
     if (s == opp) EN2_NEXT(s);
     s_cache_next = s;
@@ -167,7 +160,7 @@ static const u8* en2_cell(u8 cell, u8 flip) {
         // L'orientacio oposada ja es a la cache: nomes cal girar-la.
         en2_flip_cell(ENEMY_CACHE_BASE + ((u16)opp << 9),
                       ENEMY_CACHE_BASE + ((u16)s << 9));
-    } else if (flip) {
+    } else if (key & 0x80) {
         u8 t = s_cache_next;
         if (t == s) EN2_NEXT(t);
         s_cache_next = t;
@@ -185,7 +178,6 @@ static const u8* en2_cell(u8 cell, u8 flip) {
     }
     s_cache_who[s] = key;
     g_enemy_decomp_cnt++;
-found:
     return ENEMY_CACHE_BASE + ((u16)s << 9);
 }
 
@@ -615,22 +607,8 @@ void en2_restore(void) {
     }
 }
 
-static u8 en2_clip_box(i16 wx, u8 ww, i16 wy, u8 wh) {
-    i16 wx1 = (i16)(wx + (i16)ww);
-    i16 wy1 = (i16)(wy + (i16)wh);
-    i16 vx1 = (i16)(g_en_view_x + 160);
-    i16 vy1 = (i16)(g_en_view_y + 160);
-    g_en_clip_x0 = wx > g_en_view_x ? wx : g_en_view_x;
-    g_en_clip_x1 = wx1 < vx1 ? wx1 : vx1;
-    g_en_clip_y0 = wy > g_en_view_y ? wy : g_en_view_y;
-    g_en_clip_y1 = wy1 < vy1 ? wy1 : vy1;
-    if (g_en_clip_x0 >= g_en_clip_x1 || g_en_clip_y0 >= g_en_clip_y1) return 0;
-    g_en_start_byte = (u8)((g_en_clip_x0 - wx) >> 1);
-    g_en_byte_count = (u8)((g_en_clip_x1 - g_en_clip_x0) >> 1);
-    g_en_start_row = (u8)(g_en_clip_y0 - wy);
-    g_en_row_count = (u8)(g_en_clip_y1 - g_en_clip_y0);
-    return (u8)(g_en_byte_count && g_en_row_count);
-}
+extern u8 en2_clip_box(i16 wx, u8 ww, i16 wy, u8 wh);
+extern void en2_blit_full(void);
 
 static void en2_draw_projectile(u8 page) {
     // La bola del presidiari (kind 27) es el frame SQV 22 complet:
@@ -707,7 +685,7 @@ void en2_draw(void) {
         g_moving_span = g_en_byte_count;
         g_moving_rows = g_en_row_count;
         g_moving_spr_skip = (u8)(16 - (g_en_byte_count << 1));
-        moving_blit_box();
+        en2_blit_full();
 
         s_slot_span[(u8)s] = g_en_byte_count;
         s_slot_rows[(u8)s] = g_en_row_count;

@@ -636,131 +636,325 @@ ev_next:
     .globl _s_hit_xmin, _s_hit_xw, _s_hit_ymin, _s_hit_ymax, _s_hit_use_he
     .globl _s_enemies
 _en2_hit_box_fast::
-    push    ix
-    push    iy
-    ld      ix, #_s_enemies
-    ld      iy, #0x4B14           ;; s_spawn
-    ld      c, #0                 ;; index
-
-hb_loop$:
-    ld      a, 10(ix)
-    or      a
-    jp      nz, hb_next$
-
-    ;; (u16)(e->x - xmin) < xw
-    ld      l, 0(ix)
-    ld      h, 1(ix)
-    ld      a, (_s_hit_xmin)
-    ld      e, a
-    ld      a, l
-    sub     e
-    ld      l, a
-    ld      a, (_s_hit_xmin + 1)
-    ld      e, a
-    ld      a, h
-    sbc     e
-    ld      h, a
-    jr      nz, hb_next$
-    ld      a, (_s_hit_xw)
-    ld      b, a
-    ld      a, l
-    cp      b                   ;; dx - xw: Carry=1 sii dx < xw (HIT)
-    jr      nc, hb_next$        ;; dx >= xw -> fora (igual que el C)
-
-    ;; kind 8 = peix decoratiu, mai no col·lisiona.
-    ld      a, 4(iy)
-    cp      #8
-    jr      z, hb_next$
-
-    ;; E = 32 - h. Valors del C original (use_he=0 -> h=16).
-    ld      e, #16
-    ld      a, (_s_hit_use_he)
-    or      a
-    jr      z, hb_have_top$
-    ld      a, 4(iy)
-    cp      #24
-    jr      z, hb_top22$
-    cp      #29
-    jr      z, hb_top22$
-    cp      #30
-    jr      z, hb_top22$
-    cp      #25
-    jr      z, hb_top14$
-    cp      #28
-    jr      z, hb_top14$
-    cp      #19
-    jr      z, hb_have_top$
-    cp      #4
-    jr      z, hb_top4$
-    ld      e, #2
-    jr      hb_have_top$
-hb_top22$:
-    ld      e, #22
-    jr      hb_have_top$
-hb_top14$:
-    ld      e, #14
-    jr      hb_have_top$
-hb_top4$:
-    ld      e, #4
-hb_have_top$:
-    ;; ey = e->y8 >> 3 (arithmetic)
-    ld      l, 2(ix)
-    ld      h, 3(ix)
-    sra     h
-    rr      l
-    sra     h
-    rr      l
-    sra     h
-    rr      l
-    push    hl                  ;; desa ey
-    ld      d, #0
-    add     hl, de              ;; ey + (32-h)
-    ld      de, (_s_hit_ymax)
-    call    hb_signed_lt
-    jr      nc, hb_y_fail$
-    pop     hl                  ;; ey
-    ld      de, #32
-    add     hl, de              ;; ey + 32
-    ld      de, (_s_hit_ymin)
-    call    hb_signed_lt
-    jr      c, hb_next$          ;; ey+32 < ymin -> no hit
-    ld      a, c
-    jr      hb_return$
-
-hb_y_fail$:
-    pop     hl
-hb_next$:
-    .db     0xDD, 0x7D          ;; ld a, ixl
-    add     a, #13
-    .db     0xDD, 0x6F          ;; ld ixl, a
-    jr      nc, hb_spawn_advance$
-    .db     0xDD, 0x24          ;; inc ixh
-hb_spawn_advance$:
-    .db     0xFD, 0x7D          ;; ld a, iyl
-    add     a, #9
-    .db     0xFD, 0x6F          ;; ld iyl, a
-    jr      nc, hb_index_advance$
-    .db     0xFD, 0x24          ;; inc iyh
-hb_index_advance$:
-    inc     c
-    ld      a, c
-    cp      #26
-    jp      c, hb_loop$
-    ld      a, #0xFF
-hb_return$:
-    pop     iy
-    pop     ix
+    ld c,#0
+    ld hl,#_s_enemies
+    ld de,(_s_hit_xmin)
+hit_scan:
+    ld a,(hl)
+    sub e
+    ld b,a
+    inc hl
+    ld a,(hl)
+    sbc a,d
+    jp nz,hit_skip
+    ld a,(_s_hit_xw)
+    cp b
+    jp c,hit_skip
+    jp z,hit_skip
+    push de
+    push hl
+    ld de,#9
+    add hl,de
+    ld a,(hl)
+    or a
+    jr nz,hit_next
+    ld a,c
+    add a,a
+    add a,a
+    add a,a
+    add a,c
+    add a,#0x18
+    ld l,a
+    ld h,#0x4b
+    ld a,(hl)
+    cp #8
+    jr z,hit_next
+    ld b,a
+    ld e,#16
+    ld a,(_s_hit_use_he)
+    or a
+    jr z,hit_top
+    ld a,b
+    ld e,#22
+    cp #24
+    jr z,hit_top
+    cp #29
+    jr z,hit_top
+    cp #30
+    jr z,hit_top
+    ld e,#14
+    cp #25
+    jr z,hit_top
+    cp #28
+    jr z,hit_top
+    ld e,#16
+    cp #19
+    jr z,hit_top
+    ld e,#4
+    cp #4
+    jr z,hit_top
+    ld e,#2
+hit_top:
+    ld d,#0
+    pop hl
+    push hl
+    inc hl
+    ld a,(hl)
+    inc hl
+    ld h,(hl)
+    ld l,a
+    .rept 3
+    sra h
+    rr l
+    .endm
+    push hl
+    add hl,de
+    ld de,(_s_hit_ymax)
+    call hit_lt
+    pop hl
+    jr nc,hit_next
+    ld de,#32
+    add hl,de
+    ld de,(_s_hit_ymin)
+    call hit_lt
+    jr nc,hit_found
+hit_next:
+    pop hl
+    pop de
+hit_skip:
+    ld a,l
+    add a,#12
+    ld l,a
+    jr nc,hit_index
+    inc h
+hit_index:
+    inc c
+    ld a,c
+    cp #26
+    jp c,hit_scan
+    ld a,#255
+    ret
+hit_found:
+    pop hl
+    pop de
+    ld a,c
+    ret
+hit_lt:
+    ld a,h
+    xor d
+    and #128
+    jr nz,hit_sign
+    sbc hl,de
+    ret
+hit_sign:
+    ld a,h
+    rla
     ret
 
-;; HL < DE, signed 16. Sortida Carry=1 si HL<DE. Preserva C/IX/IY.
-hb_signed_lt:
-    ld      a, h
-    xor     d
-    and     #0x80
-    jr      nz, hb_sign_diff$
-    sbc     hl, de              ;; AND ha netejat Carry
+;; Clip in screen-relative coordinates, then convert the clipped ends
+;; back to world coordinates. BC returns extent (B) and source skip (C).
+    .globl _en2_clip_box, _en2_blit_full
+    .globl _g_en_clip_x0, _g_en_clip_x1, _g_en_clip_y0, _g_en_clip_y1
+    .globl _g_en_start_byte, _g_en_start_row
+    .globl _g_moving_dst, _g_moving_background, _g_moving_sprite
+    .globl _g_moving_span, _g_moving_rows, _moving_blit_box
+    .globl _en2_cell, _en2_cell_miss, _s_cache_who
+_en2_clip_box::
+    push ix
+    ld ix,#0
+    add ix,sp
+    ld b,4(ix)
+    ld de,(_g_en_view_x)
+    call ec_axis
+    jr c,ec_empty
+    ld (_g_en_clip_x0),hl
+    ld (_g_en_clip_x1),de
+    srl c
+    srl b
+    jr z,ec_empty
+    ld (_g_en_start_byte),bc
+    ld l,5(ix)
+    ld h,6(ix)
+    ld b,7(ix)
+    ld de,(_g_en_view_y)
+    call ec_axis
+    jr c,ec_empty
+    ld (_g_en_clip_y0),hl
+    ld (_g_en_clip_y1),de
+    ld (_g_en_start_row),bc
+    ld a,#1
+    jr ec_done
+ec_empty:
+    xor a
+ec_done:
+    pop ix
+    pop hl
+    pop bc
+    pop bc
+    jp (hl)
+ec_axis:
+    or a
+    sbc hl,de
+    bit 7,h
+    jr nz,ec_before
+    ld a,h
+    or a
+    jr nz,ec_outside
+    ld a,l
+    cp #160
+    jr nc,ec_outside
+    ld a,#160
+    sub l
+    cp b
+    jr nc,ec_whole
+    ld b,a
+ec_whole:
+    add hl,de
+    ld c,#0
+    jr ec_finish
+ec_before:
+    ld a,h
+    cp #255
+    jr nz,ec_outside
+    xor a
+    sub l
+    cp b
+    jr nc,ec_outside
+    ld c,a
+    ld a,b
+    sub c
+    ld b,a
+    ex de,hl
+ec_finish:
+    ld e,b
+    ld d,#0
+    push hl
+    add hl,de
+    ex de,hl
+    pop hl
+    or a
     ret
-hb_sign_diff$:
-    ld      a, h
-    rla                         ;; Carry = signe de HL
+ec_outside:
+    scf
+    ret
+_en2_blit_full::
+    ld a,(_g_moving_span)
+    cp #8
+    jp nz,_moving_blit_box
+    ld hl,(_g_moving_sprite)
+    ld de,(_g_moving_dst)
+    ld bc,(_g_moving_background)
+    ld a,(_g_moving_rows)
+    or a
+    ret z
+    push ix
+    .db 0xdd,0x67
+ec_row:
+    push de
+    ld a,e
+    cp #249
+    jr nc,ec_cross
+    .rept 7
+    ld a,(de)
+    ld (bc),a
+    inc c
+    and (hl)
+    inc l
+    or (hl)
+    inc l
+    ld (de),a
+    inc e
+    .endm
+    ld a,(de)
+    ld (bc),a
+    inc c
+    and (hl)
+    inc l
+    or (hl)
+    inc hl
+    ld (de),a
+ec_advance:
+    pop de
+    ld a,d
+    add a,#8
+    ld d,a
+    and #0x38
+    jr nz,ec_cont
+    ld a,d
+    sub #0x40
+    ld d,a
+    ld a,e
+    add a,#80
+    ld e,a
+    jr nc,ec_cont
+    ld a,d
+    inc a
+    and #0xc7
+    ld d,a
+ec_cont:
+    .db 0xdd,0x25
+    jp nz,ec_row
+    pop ix
+    ret
+ec_cross:
+    .db 0xdd,0x2e,8
+ec_loop:
+    ld a,(de)
+    ld (bc),a
+    inc c
+    and (hl)
+    inc l
+    or (hl)
+    inc hl
+    ld (de),a
+    inc de
+    ld a,d
+    and #7
+    or e
+    jr nz,ec_safe
+    ld a,d
+    sub #8
+    ld d,a
+ec_safe:
+    .db 0xdd,0x2d
+    jr nz,ec_loop
+    jr ec_advance
+
+;; Exact cache hits return a cell pointer in DE. Misses reuse the C loader.
+_en2_cell::
+    cp #16
+    jr c,cache_valid
+    xor a
+cache_valid:
+    ld c,a
+    ld a,l
+    or a
+    jr z,cache_key
+    set 7,c
+cache_key:
+    ld hl,#_s_cache_who
+    ld b,#255
+    ld e,#0
+cache_scan:
+    ld a,(hl)
+    xor c
+    jr z,cache_found
+    cp #128
+    jr nz,cache_skip
+    ld b,e
+cache_skip:
+    inc l
+    inc e
+    ld a,e
+    cp #6
+    jr c,cache_scan
+    ld a,c
+    ld l,b
+    jp _en2_cell_miss
+cache_found:
+    ld a,e
+    add a,a
+    add a,#0x4c
+    ld d,a
+    ld e,#0
     ret

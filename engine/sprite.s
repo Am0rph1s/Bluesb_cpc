@@ -347,17 +347,28 @@ blit_ultra_enter:
     .db     0xDD, 0x26, 30      ;; ld ixh, #30
 blit_ultra_loop:
     push    de
-    .rept 8
-    ld      a, (de)             ;; Llegir pantalla original
-    ld      (bc), a             ;; Desar al buffer de fons
-    inc     bc
-    and     (hl)                ;; A = pantalla & inv_mask
-    inc     hl
-    or      (hl)                ;; A = (pantalla & inv_mask) | img_masked
-    inc     hl
-    ld      (de), a             ;; Escriure a VRAM!
+    ;; Source rows are 16-byte aligned, background rows are 8-byte
+    ;; aligned. Only the last increment in each row can carry.
+    .rept 7
+    ld      a, (de)
+    ld      (bc), a
+    inc     c
+    and     (hl)
+    inc     l
+    or      (hl)
+    inc     l
+    ld      (de), a
     inc     de
     .endm
+    ld      a, (de)
+    ld      (bc), a
+    inc     bc
+    and     (hl)
+    inc     l
+    or      (hl)
+    inc     hl
+    ld      (de), a
+    nop                         ;; Manté la mida del tram desenrotllat.
     pop     de
     ld      a, d
     add     a, #0x08

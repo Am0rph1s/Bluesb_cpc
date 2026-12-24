@@ -494,7 +494,7 @@ void en2_update(void) {
             // WALKERS (Iaia 15, Policia 4, Granger 18, Cambrera 17, Rocker 20):
             if (g_en_nx < 0) { g_en_nx = 0; e->dir = 1; }
             if (g_en_nx > (i16)(s_lv.map_w_px - ENEMY_W)) { g_en_nx = (i16)(s_lv.map_w_px - ENEMY_W); e->dir = -1; }
-            {
+            if (!e->shoot_timer && !in_range) {
                 u8 frow = (u8)((g_en_y + ENEMY_HT) >> 4);
                 u8 brow = (u8)((g_en_y + ENEMY_HT - 1) >> 4);
                 u8 c2row = (u8)((g_en_y + ENEMY_HT - 2) >> 4);
@@ -502,7 +502,7 @@ void en2_update(void) {
                 u16 pcol = (u16)(ccol + (e->dir > 0 ? 2 : -2));
                 u16 acol = (u16)((g_en_nx + (e->dir > 0 ? 11 : 4)) >> 3);
                 u8 bit = (u8)(e->dir > 0 ? 1 : 2);
-                u8 tt_pf = tile_type(pcol, frow);
+                u8 tt_pf = sp->kind == 21 ? tile_type(pcol, frow) : 0;
                 u8 tt_pb = tile_type(pcol, brow);
                 // 1:1 DOS objects.c: només gira si el tile als peus (ypos16 -> brow) és tipus 1
                 u8 turn = (u8)(tt_pb == 1);
@@ -515,12 +515,10 @@ void en2_update(void) {
                         turn = 1;
                     }
                 }
-                if (!e->shoot_timer && !in_range) {
-                    if (turn) {
-                        e->dir = (i8)-e->dir;
-                    } else {
-                        e->x = g_en_nx;
-                    }
+                if (turn) {
+                    e->dir = (i8)-e->dir;
+                } else {
+                    e->x = g_en_nx;
                 }
             }
             g_en_y = en2_fall(e, g_en_y, sp->kind);

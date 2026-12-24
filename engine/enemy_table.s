@@ -132,8 +132,8 @@ hc_fast$:
     ld      b, #8
 hc_c8_loop$:
     push    bc
-    ld      bc, #80
-    ldir
+    call    hc_copy40$
+    call    hc_copy40$
     ld      bc, #0x7B0          ;; seguent bloc (0x800 - 80)
     add     hl, bc
     ex      de, hl
@@ -141,6 +141,12 @@ hc_c8_loop$:
     ex      de, hl
     pop     bc
     djnz    hc_c8_loop$
+    ret
+
+hc_copy40$:
+    .rept 40
+    ldi
+    .endm
     ret
 
 hc_wrap$:
@@ -535,59 +541,91 @@ _s_hit_xw::
 _s_hit_use_he::
     .ds     1
 
+;; Recorre X abans de mirar l'estat i el slot. El rang vertical
+;; en subpixels és [view_y*8-248, view_y*8+1280).
+    .globl _g_en_view_y
 _en2_build_visible::
-    push    ix
-    push    iy
-    ld      ix, #_s_enemies
-    ld      iy, #_s_en_visible
-    ld      b, #26
-    ld      c, #0
-    ld      d, #0
-ev_loop$:
-    ld      a, 10(ix)
-    cp      #2
-    jr      z, ev_next$
-    ld      a, (_bc_a)
-    bit     0, a
-    ld      a, 11(ix)
-    jr      z, ev_slot_ready$
-    ld      a, 12(ix)
-ev_slot_ready$:
-    bit     7, a
-    jr      z, ev_next$
-    ld      l, 0(ix)
-    ld      h, 1(ix)
-    push    de
-    ld      a, (_g_en_view_x)
-    ld      e, a
-    ld      a, (_g_en_view_x + 1)
-    ld      d, a
-    or      a
-    sbc     hl, de
-    ld      de, #15
-    add     hl, de
-    ld      de, #175
-    or      a
-    sbc     hl, de
-    pop     de
-    jr      nc, ev_next$
-    ld      a, c
-    ld      (iy), a
-    inc     iy
-    inc     d
-ev_next$:
-    .db     0xDD, 0x7D          ;; ld a, ixl
-    add     a, #13
-    .db     0xDD, 0x6F          ;; ld ixl, a
-    jr      nc, ev_advance$
-    .db     0xDD, 0x24          ;; inc ixh
-ev_advance$:
-    inc     c
-    djnz    ev_loop$
-    ld      a, d
-    pop     iy
-    pop     ix
+    push iy
+    ld iy,#_s_en_visible
+    ld hl,(_g_en_view_y)
+    add hl,hl
+    add hl,hl
+    add hl,hl
+    ld de,#-248
+    add hl,de
+    ld (ev_ymin+1),hl
+    ld hl,(_g_en_view_x)
+    ld de,#-15
+    add hl,de
+    ex de,hl
+    ld hl,#_s_enemies
+    ld c,#0
+ev_loop:
+    ld a,(hl)
+    sub e
+    ld b,a
+    inc hl
+    ld a,(hl)
+    sbc a,d
+    jr nz,ev_skip
+    ld a,b
+    cp #175
+    jr nc,ev_skip
+    push hl
+    push de
+    inc hl
+ev_ymin:
+    ld de,#0
+    ld a,(hl)
+    sub e
+    ld b,a
+    inc hl
+    ld a,(hl)
+    sbc a,d
+    cp #6
+    jr nc,ev_miss
+    cp #5
+    jr nz,ev_within
+    ld a,b
+    cp #248
+    jr nc,ev_miss
+ev_within:
+    ld de,#7
+    add hl,de
+    ld a,(hl)
+    cp #2
+    jr z,ev_miss
+    inc hl
+    ld a,(_bc_a)
+    or a
+    jr z,ev_slot
+    inc hl
+ev_slot:
+    bit 7,(hl)
+    jr z,ev_miss
+    ld 0(iy),c
+    inc iy
+ev_miss:
+    pop de
+    pop hl
+ev_skip:
+    ld a,l
+    add a,#12
+    ld l,a
+    jr nc,ev_next
+    inc h
+ev_next:
+    inc c
+    ld a,c
+    cp #26
+    jr nz,ev_loop
+    push iy
+    pop hl
+    pop iy
+    ld a,l
+    sub #<_s_en_visible
     ret
+
 
 ;; ============================================================
 ;; Hit-box ASM per a en2_hit_box. Entrades via s_hit_*:

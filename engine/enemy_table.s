@@ -20,7 +20,7 @@
     .globl _en2_check_player_hit
     .globl _en2_check_crate_hit
     .globl _en2_room_exit
-    .globl _en2_flip_cell
+    .globl _en2_flip_cell, _bc_c
 
     .area _CODE
 
@@ -99,6 +99,8 @@ hc_dstbase$:
     pop     hl                  ;; HL = src20
     push    de
     push    hl
+    call    hc_scroll_edge$
+    ld      a, #1
     call    hc_copy8$           ;; fila 20
     pop     hl
     pop     de
@@ -109,17 +111,49 @@ hc_dstbase$:
     add     hl, bc
     res     3, h
     ex      de, hl
-    call    hc_copy8$           ;; fila 21
+    xor     a
+    jp      hc_copy8$           ;; fila 21
+
+;; La zona negra del HUD anterior encara cobreix la interseccio
+;; quan el seu origen es desplaca nomes 1 o 2 caracters.
+hc_scroll_edge$:
+    push    hl
+    ld      hl, (_bc_c)
+    ld      a, h
+    cp      #4
+    jr      nc, hc_edge_none$
+    push    de
+    ex      de, hl
+    ld      hl, (_g_vram_start)
+    ld      bc, #2
+    add     hl, bc
+    or      a
+    sbc     hl, de
+    pop     de
+    ld      a, h
+    and     #3
+    jr      nz, hc_edge_none$
+    ld      a, l
+    cp      #5
+    jr      nc, hc_edge_none$
+    sub     #2
+    jr      hc_edge_save$
+hc_edge_none$:
+    xor     a
+hc_edge_save$:
+    ld      (s_hud_edge), a
+    pop     hl
     ret
 
 hc_copy8$:
+    ld      c, a
     ld      a, h
     and     #0x07
     cp      #0x07
     jr      nz, hc_chk_de$
     ld      a, l
     cp      #0xB1
-    jr      nc, hc_wrap$
+    jp      nc, hc_wrap$
 hc_chk_de$:
     ld      a, d
     and     #0x07
@@ -127,18 +161,28 @@ hc_chk_de$:
     jr      nz, hc_fast$
     ld      a, e
     cp      #0xB1
-    jr      nc, hc_wrap$
+    jp      nc, hc_wrap$
 hc_fast$:
+    ld      a, (s_hud_edge)
+    or      a
+    jr      z, hc_full$
+    ld      a, c
+    or      a
+    push    af
+    call    nz, hc_edges$
+    ld      b, #6
+    call    hc_c8_loop$
+    pop     af
+    ret     nz
+    jr      hc_edges$
+hc_full$:
     ld      b, #8
 hc_c8_loop$:
     push    bc
     call    hc_copy40$
     call    hc_copy40$
     ld      bc, #0x7B0          ;; seguent bloc (0x800 - 80)
-    add     hl, bc
-    ex      de, hl
-    add     hl, bc
-    ex      de, hl
+    call    hc_advance$
     pop     bc
     djnz    hc_c8_loop$
     ret
@@ -149,85 +193,111 @@ hc_copy40$:
     .endm
     ret
 
+;; Pinta 4 bytes negres a cada extrem nou, inclos si dx es 1.
+hc_edges$:
+    push    de
+    ld      a, (s_hud_edge)
+    rlca
+    jr      c, hc_edge_first$
+    ex      de, hl
+    ld      bc, #76
+    add     hl, bc
+    ex      de, hl
+hc_edge_first$:
+    call    hc_edge_black$
+    ld      a, d
+    add     a, #8
+    ld      d, a
+    call    hc_edge_black$
+    pop     de
+    ld      bc, #0x1000
+    jr      hc_advance$
+
+hc_edge_black$:
+    ld      a, #0xCF
+    .rept 3
+    ld      (de), a
+    inc     de
+    .endm
+    ld      (de), a
+    dec     de
+    dec     de
+    dec     de
+    ret
+
+;; Copia directa amb wrap independent a font i desti. Cada tros
+;; acaba al primer limit del ring o al final de la scanline.
 hc_wrap$:
     ld      b, #8
-hc_w_row$:
+hc_wrap_line$:
     push    bc
-    ld      (s_hud_row_src), hl
-    ld      (s_hud_row_dst), de
-    ld      de, #s_hud_copy_buf
-
-    ;; Font -> scratch lineal. Si creua el wrap, fan falta 2 LDIR.
+    push    hl
+    push    de
     ld      a, h
-    and     #0x07
-    cp      #0x07
-    jr      nz, hc_src_fast$
-    ld      a, l
-    cp      #0xB1
-    jr      c, hc_src_fast$
-    ld      a, l
-    neg                     ;; primera part = 256 - L
-    ld      c, a
-    ld      b, #0
-    push    bc
-    ldir
-    ld      a, h
-    sub     #8
-    ld      h, a
-    pop     bc
+    ld      (s_hud_raster), a
     ld      a, #80
-    sub     c
+hc_chunk$:
+    push    af
     ld      c, a
     ld      b, #0
-    ldir
-    jr      hc_src_done$
-hc_src_fast$:
-    ld      bc, #80
-    ldir
-hc_src_done$:
-    ld      hl, (s_hud_row_dst)
-    ex      de, hl
-    ld      hl, #s_hud_copy_buf
-
-    ;; Scratch -> desti. El desti també pot creuar el wrap.
+    ld      a, h
+    and     #7
+    cp      #7
+    jr      nz, hc_dst_limit$
+    ld      a, l
+    neg
+    jr      z, hc_dst_limit$
+    cp      c
+    jr      nc, hc_dst_limit$
+    ld      c, a
+hc_dst_limit$:
     ld      a, d
-    and     #0x07
-    cp      #0x07
-    jr      nz, hc_dst_fast$
-    ld      a, e
-    cp      #0xB1
-    jr      c, hc_dst_fast$
+    and     #7
+    cp      #7
+    jr      nz, hc_chunk_copy$
     ld      a, e
     neg
+    jr      z, hc_chunk_copy$
+    cp      c
+    jr      nc, hc_chunk_copy$
     ld      c, a
-    ld      b, #0
-    push    bc
+hc_chunk_copy$:
+    ld      a, c
     ldir
+    ld      c, a
+    ld      a, (s_hud_raster)
+    ld      b, a
+    xor     h
+    and     #8
+    jr      z, hc_chunk_dst$
+    ld      a, h
+    sub     #8
+    ld      h, a
+hc_chunk_dst$:
+    ld      a, b
+    xor     d
+    and     #8
+    jr      z, hc_chunk_done$
     ld      a, d
     sub     #8
     ld      d, a
-    pop     bc
-    ld      a, #80
+hc_chunk_done$:
+    pop     af
     sub     c
-    ld      c, a
-    ld      b, #0
-    ldir
-    jr      hc_dst_done$
-hc_dst_fast$:
-    ld      bc, #80
-    ldir
-hc_dst_done$:
-    ld      hl, (s_hud_row_dst)
-    ex      de, hl
-    ld      hl, (s_hud_row_src)
-    ld      a, h
-    add     a, #8
-    ld      h, a
-    ld      a, d
-    add     a, #8
-    ld      d, a
+    jr      nz, hc_chunk$
+    pop     de
+    pop     hl
+    ld      bc, #0x0800
+    call    hc_advance$
     pop     bc
-    djnz    hc_w_row$
+    djnz    hc_wrap_line$
+    ret
+
+hc_advance$:
+    add     hl, bc
+    ex      de, hl
+    add     hl, bc
+    ex      de, hl
     ret
 
 
@@ -520,14 +590,8 @@ found$:
     ld      a, c
     ret
 
-;; Scratch lineal per a la copia HUD amb wrap: una fila de 80 B i els
-;; inici de font/desti per avançar exactament 0x800 a la seguent scanline.
-s_hud_copy_buf:
-    .ds     80
-s_hud_row_src:
-    .ds     2
-s_hud_row_dst:
-    .ds     2
+s_hud_edge: .db 0
+s_hud_raster: .db 0
 
 ;; Parametres del hit-check a l'scratch de CODE (DATA de C6 esta ple).
 _s_hit_xmin::

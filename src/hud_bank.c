@@ -221,6 +221,7 @@ void hud_render_b(void) {
         s_hud_sig[page] == sig) {
         return;
     }
+    bc_c = s_hud_vram_start[page];
     s_hud_vram_start[page] = g_vram_start;
     s_hud_sig[page] = sig;
     s_base_hi = (page == 0) ? 0xC0 : 0x80;

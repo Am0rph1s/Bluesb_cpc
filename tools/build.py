@@ -31,10 +31,10 @@ CFLAGS    = ["-mz80", "--opt-code-size", "--max-allocs-per-node", "15000",
 # Nomes s'aplica a enemy.c; la resta del projecte segueix amb CFLAGS.
 CFLAGS_ENEMY = ["-mz80", "--opt-code-size", "--max-allocs-per-node", "40000",
                 "--disable-warning", "110"]
-# El _DATA es puja a 0x3800 per deixar mes marge de codi resident. El canari
-# de pila passa a 0x3D80 (engine/stack_canary.h); SP es manté a 0x3FFE.
+# El codi del canvi de pàgina per ISR necessita 17 B més que l'antic
+# límit de 0x3800. El canari i SP es mantenen a 0x3D80 i 0x3FFE.
 LINKARGS  = ["-mz80", "--no-std-crt0", "-Wl-u",
-             "--code-loc", "0x0100", "--data-loc", "0x3800", "-Wl-x"]
+             "--code-loc", "0x0100", "--data-loc", "0x3820", "-Wl-x"]
 INCLUDES  = ["-I" + os.path.join(PROJ, "engine"),
              "-I" + os.path.join(PROJ, "src")]
 

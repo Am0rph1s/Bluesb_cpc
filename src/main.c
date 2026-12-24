@@ -40,6 +40,10 @@ extern void render_span_world(u16 col_row, u16 tile_cnt);
 extern void hud_init(void);
 extern void hud_render(u8 page, u8 force);
 extern void crtc_set_display_start(u16 ma);
+extern void frame_submit(u16 ma);
+extern void frame_wait(void);
+extern void frame_scan_controls(void);
+extern void frame_reset(void);
 extern void cpc_install_isr(void);
 extern volatile u8 g_ticks;
 
@@ -248,6 +252,7 @@ static void repaint_both_buffers(void) {
 }
 
 static void enter_door(u8 dst_col, u8 dst_row) {
+    frame_wait();
     palette_black();
 
     // 1:1 DOS: convert dst tile to CPC coordinates
@@ -1206,7 +1211,19 @@ static void load_front_bank(void) {
     if (!ok) { cpct_setBorder(0x4C); while (1) { } }
 }
 
-static u8  s_mn_sv_lives, s_mn_sv_hearts, s_mn_sv_vinyls, s_mn_sv_keep, s_mn_last_ticks;
+static u8  s_mn_sv_lives, s_mn_sv_hearts, s_mn_sv_vinyls, s_mn_sv_keep;
+
+static void return_to_front(void) {
+    frame_wait();
+    mus_stop();
+    g_mus_hold = 1;
+    g_mus_ready = 0;
+    palette_black();
+    crtc_set_display_start(0x3000);
+    load_front_bank();
+    s_back_page = 1;
+    g_vram_base_hi = 0x80;
+}
 i8  s_mn_move;   // M1: sense static (l'ASM del pak C6 el llegeix: _spr_key_ops)
 static i8  s_mn_move_x, s_mn_move_y;
 i8  s_mn_page_dx, s_mn_page_dy;  // M1 v4: sense static (guard de scroll al _spr_key_ops: amb scroll les bases de restore i draw divergeixen i l'skip nomes es segur en repòs)
@@ -1287,7 +1304,7 @@ void main(void) {
     s_have_drawn[0] = 0;
     s_have_drawn[1] = 0;
     sprite_balloon_init();
-    s_mn_last_ticks = g_ticks;
+    frame_reset();
 
     while (1) {
         dbg_border(0x5E);
@@ -1297,7 +1314,7 @@ void main(void) {
         s_mn_move = 0; s_mn_move_x = 0; s_mn_move_y = 0;
         s_mn_jump = 0; s_mn_crouch = 0; s_mn_grab = 0;
 
-        cpct_scanKeyboard_f();
+        frame_scan_controls();
 #define KEY_DOWN(k) ((u8)(~cpct_keyboardStatusBuffer[(u8)(k)] & (u8)((u16)(k) >> 8)))
         if (KEY_DOWN(Key_CursorLeft) || KEY_DOWN(Key_K) || KEY_DOWN(Joy0_Left))  { s_mn_move = -1; g_face = 1; }
         if (KEY_DOWN(Key_CursorRight) || KEY_DOWN(Key_L) || KEY_DOWN(Joy0_Right)) { s_mn_move = +1; g_face = 0; }
@@ -1313,7 +1330,10 @@ void main(void) {
             }
             s_up_prev = s_mn_up_key;
         }
-        if (KEY_DOWN(Key_P)) call_banked(0xC0, (void*)game_pause_o);
+        if (KEY_DOWN(Key_P)) {
+            frame_wait();
+            call_banked(0xC0, (void*)game_pause_o);
+        }
 #undef KEY_DOWN
 
         if (s_dazed_timer || s_dance_timer || s_dying_timer) {
@@ -1389,18 +1409,12 @@ void main(void) {
                 if (g_lives_count <= 1) {
                     g_lives_count = 0;
                     g_checkpoint = 0;
-                    mus_stop();
-                    g_mus_hold = 1;
-                    g_mus_ready = 0;
-                    palette_black();
-                    crtc_set_display_start(0x3000);
-                    load_front_bank();
-                    s_back_page = 1;
-                    g_vram_base_hi = 0x80;
+                    return_to_front();
                     g_map_level = 0;
                     g_front_map_only = 0;
                     break;
                 }
+                frame_wait();
                 g_lives_count--;
                 g_hearts_count = 3;
                 g_vinyls_count = 0;
@@ -1546,6 +1560,7 @@ void main(void) {
                                  (u16)(g_cam_row - s_mn_page_dy));
 
         dbg_border(0x4C);
+        frame_wait();
         sprite_restore_balloon();
         s_spr_clean = 0;
         if (s_have_drawn[s_back_page]) {
@@ -1647,12 +1662,7 @@ void main(void) {
         }
 
         dbg_border(0x54);
-        cpc_wait_vsync_start();
-        if ((u8)(g_ticks - s_mn_last_ticks) < 7) {
-            cpc_wait_vsync_start();
-        }
-        s_mn_last_ticks = g_ticks;
-        crtc_set_display_start((u16)((s_back_page == 1 ? 0x2000 : 0x3000) + g_vram_start));
+        frame_submit((u16)((s_back_page == 1 ? 0x2000 : 0x3000) + g_vram_start));
 
         s_back_page ^= 1;
         g_vram_base_hi = (s_back_page == 1) ? 0x80 : 0xC0;
@@ -1674,14 +1684,7 @@ void main(void) {
                     g_map_level = 0;
                     g_front_map_only = 0;
                 }
-                mus_stop();
-                g_mus_hold = 1;
-                g_mus_ready = 0;
-                palette_black();
-                crtc_set_display_start(0x3000);
-                load_front_bank();
-                s_back_page = 1;
-                g_vram_base_hi = 0x80;
+                return_to_front();
                 g_keep_counters = 1;   // el nivell seguent hereta comptadors
                 break;
             }

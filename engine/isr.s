@@ -15,6 +15,8 @@
     .globl _g_mus_hold           ;; _DATA: 1 = motor FDC en lectura (pausa tick)
     .globl _mus_play           ;; stub central (mus.s): ISR-only (ja DI)
     .globl _g_mus_ready        ;; main.c: 1 = player iniciat
+    .globl _crtc_set_display_start, _cpct_scanKeyboard_f
+    .globl _frame_submit, _frame_wait, _frame_scan_controls, _frame_reset
 
 ;; HOLD: ABANS era un absolut 0xBA10 (VRAM pag.2!). El memset(0x8000) del
 ;; GAME el posava a 0xFF i el render el trepitjava = la ISR no sonava mai
@@ -28,6 +30,10 @@ _g_ticks::
 _g_irq_phase::
     .db 0
 _g_mus_hold::
+    .db 0
+frame_pending_ma:
+    .dw 0
+frame_last_flip:
     .db 0
 
     .area _CODE
@@ -60,10 +66,25 @@ isr_stub:
     ld      hl, #_g_irq_phase
     jr      nc, isr_phase_inc
     ld      (hl), #0
-    jr      isr_phase_done
+    ;; Presenta només al VSYNC i manté el límit de 25 fps.
+    ld      hl, (frame_pending_ma)
+    ld      a, h
+    or      a
+    jr      z, isr_done
+    ld      hl, #frame_last_flip
+    ld      a, (_g_ticks)
+    sub     (hl)
+    cp      #10
+    jr      c, isr_done
+    add     a, (hl)
+    ld      (hl), a
+    ld      hl, (frame_pending_ma)
+    call    _crtc_set_display_start
+    xor     a
+    ld      (frame_pending_ma+1), a
+    jr      isr_done
 isr_phase_inc:
     inc     (hl)
-isr_phase_done:
     ;; Musica: 1 tick player a _g_irq_phase == 2. Salta si HOLD (motor FDC)
     ;; o si el player no esta iniciat (ready=0: C1 buit = reboot segur).
     ;; _mus_play preserva TOT (push propi); nomes cal af/bc/hl del stub.
@@ -82,3 +103,34 @@ isr_done:
     pop     af
     ei
     reti
+
+;; HL és l'adreça CRTC completa. LD (nn),HL publica els dos bytes en
+;; una sola instrucció. El byte alt zero indica que la pàgina està lliure.
+_frame_submit::
+    ld      (frame_pending_ma), hl
+    ret
+
+;; Amb interrupcions actives, abans d'escriure a VRAM o canviar de pantalla.
+_frame_wait::
+    ld      a, (frame_pending_ma+1)
+    or      a
+    jr      nz, _frame_wait
+    ret
+
+;; Si encara no s'ha presentat la pàgina, espera fins a prop del següent
+;; VSYNC elegible abans de llegir el comandament.
+_frame_scan_controls::
+    ld      a, (frame_pending_ma+1)
+    or      a
+    jp      z, _cpct_scanKeyboard_f
+    ld      hl, #frame_last_flip
+    ld      a, (_g_ticks)
+    sub     (hl)
+    cp      #11
+    jr      c, _frame_scan_controls
+    jp      _cpct_scanKeyboard_f
+
+_frame_reset::
+    ld      a, (_g_ticks)
+    ld      (frame_last_flip), a
+    ret

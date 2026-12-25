@@ -1942,7 +1942,7 @@ def build_level_packages(force=False):
             # L3: els tiles comprimeixen 321 B mes amb quick=False; cal per
             # cabre en 28 sectors (el FDC nomes pot llegir 14.336 B a l'scratch).
             t_zx, _ = zx0_compress(bytes(t_raw), classic=True,
-                                   quick=ZX0_QUICK if lv["id"] not in (1, 2, 4) else False)
+                                   quick=ZX0_QUICK if lv["id"] not in (1, 2, 3, 4) else False)
 
             # C5: [mapa][sales][TRIG compacte][codi del mon + taula salts 0x7FE8].
             # El codi comenca exactament a code_base = 0x4000 + mapa + sales + TRIG
@@ -2048,7 +2048,8 @@ def build_level_packages(force=False):
             m_data = bytes(m_data)
             # Assegurar que MAI toca 0x7800!
             assert len(m_data) <= (0x7800 - 0x5000), "C1 (len=%d, limit=0x%04X) trepitja C0:0x7800 FDC!" % (len(m_data), 0x5000 + len(m_data))
-            m_zx, _ = zx0_compress(m_data, classic=True, quick=ZX0_QUICK)
+            m_zx, _ = zx0_compress(m_data, classic=True,
+                                   quick=ZX0_QUICK if lv["id"] != 3 else False)
 
             flags = ((1 if lv["has_code"] else 0) | (2 if lv["has_elev"] else 0) |
                      (4 if lv["has_rooms"] else 0) | 8 |

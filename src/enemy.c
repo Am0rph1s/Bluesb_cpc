@@ -739,15 +739,18 @@ void en2_check_player_hit(void) {
     }
 }
 
+extern volatile u8 g_sfx_req;
+
 void en2_check_crate_hit(void) {
-    i8 idx = en2_hit_box((i16)((i16)bc_a - 16), 32, (i16)bc_b, (i16)((i16)bc_b + 18), 1);
+    i8 idx = en2_hit_box((i16)((i16)bc_a - 13), 19, (i16)bc_b, (i16)((i16)bc_b + 16), 1);
     bc_r = 0;
     if (idx >= 0) {
         Enemy* e = &s_enemies[(u8)idx];
         e->dead = 1;
-        e->dir = ((i16)bc_c > 0) ? 1 : -1;
+        e->dir = ((i16)bc_c >= 0) ? 1 : -1;
         e->vy = -48; // Impuls vertical amunt 1:1 DOS yfriction=12 (6 px/frame)
         e->on_ground = 0;
+        g_sfx_req = 3; // SFX_BONK (2 + 1)
         bc_r = 1;
     }
 }

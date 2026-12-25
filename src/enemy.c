@@ -872,7 +872,7 @@ void en2_check_player_hit(void) {
 }
 
 void en2_check_crate_hit(void) {
-    i8 idx = en2_hit_box((i16)((i16)bc_a - 16), 32, (i16)bc_b, (i16)((i16)bc_b + 18), 1);
+    i8 idx = en2_hit_box((i16)((i16)bc_a - 13), 19, (i16)bc_b, (i16)((i16)bc_b + 16), 1);
     bc_r = 0;
     if (idx >= 0) {
         Enemy* e = &s_enemies[(u8)idx];

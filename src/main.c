@@ -899,11 +899,11 @@ static void player_physics_step(i16 belt_push, u8 climbing, u8 jump, u8 crouch) 
 
     if (s_carry_kind == 1 && s_carry_state) {
         i16 cx, cy, sx, sy;
-        s_carry_x = (i16)(s_carry_x + s_carry_vx);
         cx = (i16)(s_carry_x >> 3);
         cy = (i16)(s_carry_y >> 3);
         sx = (i16)((cx - (i16)(g_cam_x4 * 4)) >> 1);
         sy = (i16)(cy - (i16)(g_cam_row * 8));
+        s_carry_x = (i16)(s_carry_x + s_carry_vx);
         if (sx < -4 || sx > 84 || sy < -16 || sy > 160 || cx < 8 || cx > (i16)(s_lv.map_w_px - 8)) {
             carry_abort();
         } else if (enemy_check_crate_hit(cx, cy, s_carry_vx)) {
@@ -995,7 +995,7 @@ static void player_physics_step(i16 belt_push, u8 climbing, u8 jump, u8 crouch) 
                         s_on_ground = 0;
                         s_ground_elevator = -1;
 #ifdef PLUS_BUILD
-                        plus_sfx_play((di == 10) ? SFX_SPRING : SFX_JUMP);
+                        plus_sfx_play(SFX_JUMP);
 #endif
                     }
                 }
@@ -1047,6 +1047,9 @@ static void player_physics_step(i16 belt_push, u8 climbing, u8 jump, u8 crouch) 
                                     s_vy = (i16)(-(s_vy + (6 * SUB)));
                                     if (s_vy < -VY_MAX_UP) s_vy = -VY_MAX_UP;
                                     s_on_ground = 0;
+#ifdef PLUS_BUILD
+                                    plus_sfx_play(SFX_SPRING);
+#endif
                                 } else {
                                     s_vy = 0;
                                     s_on_ground = 1;

@@ -1,6 +1,40 @@
 ﻿# Registre Històric de Canvis — Blues Brothers CPC
 
-Aquest fitxer recull el detall cronològic de les sessions i fites del projecte. Per a l'estat actual, regles i arquitectura vigent, consulta [`docs/HANDOFF.md`](HANDOFF.md).
+Aquest fitxer recull el detall cronològic de les sessions i fites del projecte. Per a l'estat actual, regles i arquitectura vigent, consulta [`docs/HANDOFF.md`](HANDOFF.md) i [`docs/DOCUMENTACIO_TECNICA.md`](DOCUMENTACIO_TECNICA.md).
+
+---
+
+### 26/12/2026 - Build autosuficient des de zero i documentació tècnica (`master`)
+
+- **Build 100% autosuficient en clon net (`1dbcbc5`, `02d5063`, `48d2dbd`)**:
+  - Extrets tots els arrays de `staticres.c` (371 arrays) i `room_pos` de `level.c` a `tools/dos_level_tables.json` (`38.816 B`).
+  - Afegits a Git tots els 38 `.BIN` d'entrada restants a `assets/bbdata/` (`56/56` entrades trackejades) i els PNG editats d'Aseprite/enemics L5–L6.
+  - Afegit enllaç bootstrap del resident (`bootstrap=True` a `tools/build.py`), protecció de `ENEMI1..6.BIN` i fallback al `PATH` per a `sdcc`/`sdasz80`. Verificat byte a byte en un clon net sense `obj/` ni `tools/blues_dos/`.
+- **Documentació tècnica unificada**: creat [`docs/DOCUMENTACIO_TECNICA.md`](DOCUMENTACIO_TECNICA.md) i actualitzats `README.md`, `docs/FINAL.md`, `docs/HANDOFF.md` i `docs/DANDANATOR.md` amb les xifres i l'arquitectura vigents de `master`.
+
+---
+
+### 25/12/2026 - Jake Aseprite, SFX molles/llits, caixes 1:1 DOS i cares HUD (`ce490e9`)
+
+- **Jake Clàssic (`assets/bbdata/PFRAMES.BIN`)**: importada la versió polida per l'usuari des d'Aseprite (`13.920 B`, 0 diferències en round-trip).
+- **SFX de molles i llits (`src/main.c`)**: `SFX_SPRING` sona en rebotar a terra elàstic (`if (s & 2)`), i el salt normal reprodueix `SFX_JUMP`.
+- **Impacte caixa-enemic 1:1 DOS (`src/enemy.c`, `src/main.c`)**: finestra ajustada a `[cx - 13, cx + 6)` (amplada `19` Mode 0 px, alçada `16`), comprovada abans d'avançar `s_carry_x` i reproduint `SFX_BONK`.
+- **Cares del HUD (`tools/pack_level.py`)**: actualitzats `jake_ascii` (somriure blanc) i `elwood_ascii` (barret estret, ulleres sota l'ala, patilla i coll emmarcat); activat ZX0 òptim a `L4WORLD.PAK` (`13.948 B`).
+
+---
+
+### 24/12/2026 - Presentació VSYNC per ISR, optimitzacions Z80 i paletes L2/L5/L6
+
+- **Presentació VSYNC per ISR (`9c859f4`, `engine/isr.s`)**: `_frame_submit`, `_frame_wait` i `_frame_scan_controls` presenten les pàgines dins la ISR al VSYNC (límit 25 fps).
+- **Optimitzacions Z80 (`e274307`..`815bead`)**: rajoles `INC L`, `en2_next_active` / `en2_build_visible`, probes de col·lisió, blitting de sprites i reducció de còpia del HUD durant l'scroll horitzontal.
+- **Paletes d'enemics L2/L5/L6 (`a7e3340`)**: reimportats `enemies_cpc.png` i blindat `build.py` contra sobreescriptures amb el generador de L1.
+
+---
+
+### 23/12/2026 - Controls unificats i Elwood Clàssic editat (`9deb028`..`72c562f`)
+
+- **Controls unificats (`9deb028`)**: `Fletxes` o `Q/A/K/L` + `Espai` (menús i joc), `P` pausa, `Joy0 Foc 2` salt dedicat.
+- **Elwood Clàssic (`dcc037b`..`72c562f`)**: importades les 5 rondes d'edició d'Elwood des d'Aseprite a `assets/bbdata/ELWOOD.BIN`.
 
 ---
 

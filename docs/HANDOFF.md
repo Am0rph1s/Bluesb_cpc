@@ -1,6 +1,6 @@
 # Guia d'Arquitectura i Estat del Projecte — Blues Brothers CPC
 
-> **Guia de manteniment** · 22/12/2026 · `classic-sfx` · [Referència tècnica final](FINAL.md) · [Dandanator ROM](DANDANATOR.md)
+> **Guia de manteniment** · 26/12/2026 · `master` · [Documentació Tècnica](DOCUMENTACIO_TECNICA.md) · [Referència tècnica final](FINAL.md) · [Dandanator ROM](DANDANATOR.md)
 > **Repo**: https://github.com/Am0rph1s/Bluesb_cpc
 > **Target**: Amstrad CPC 6128 (128 KB), Z80 @ 4 MHz, Mode 0 (160×200, 16 colors), SDCC 4.5.0 + sdasz80, build Python 3, disc únic DSK de 180 KB.
 > Per al detall cronològic de sessions anteriors, consulta [`docs/CHANGELOG.md`](CHANGELOG.md).
@@ -11,16 +11,16 @@
 
 Port 1:1 del clàssic de Titus Software per a CPC 6128. El joc inclou **6 nivells**, selector de personatge/mapa, introducció, final, banda sonora AKG i **11 efectes de so 1:1 DOS** (`engine/sfx_classic.s`), disponible tant en **disc de 180 KB (`bluesb.dsk`)** com en **cartutx CPC Dandanator Mini de 512 KiB (`bluesb_dandanator.rom`)**.
 
-### Versió de llançament · `classic-sfx` (22/12/2026)
+### Versió de llançament · `master` (26/12/2026)
 
-L’autor ha completat el joc. S'han integrat el cartutx Dandanator Mini (12/32 slots usats, 320 KiB lliures, verificat de Splash a L6), el motor SFX 50 Hz per software a `C1:0x7F5E..0x7FFF` amb arbitratge de Canal C i ducking (-3 passos als canals A/B), i el poliment final de sprites Mode 0 (Jake amb boca blanca expressiva i mitjons fidels a DOS només en salts/caigudes/ball; Elwood amb cara, clatell i corbata unificats; animació de selecció neta).
+Versió completa, optimitzada i autosuficient des de zero (qualsevol `git clone` net compila `bluesb.dsk` i `bluesb_dandanator.rom` directament). Inclou presentació de fotogrames al VSYNC des de la ISR (`engine/isr.s`), bateria d'optimitzacions Z80 (`PERF_RELEASE.md`), sprites Aseprite de Jake i Elwood Clàssic, cares del HUD actualitzades, `SFX_SPRING` a molles/llits, impacte 1:1 DOS de caixes contra enemics (`SFX_BONK`) i controls unificats.
 
 | Recurs | Ocupació | Marge |
 |---|---|---|
 | Disc (`bluesb.dsk`) | 175 blocs de fitxers i 2 de directori | 3 KiB |
 | ROM Dandanator (`bluesb_dandanator.rom`) | 12/32 slots (512 KiB) | 320 KiB |
-| Codi resident (`_CODE`) | 14.060 B (`0x0100..0x37EC`) | 19 B fins a `0x3800` |
-| Codi C6 de L1 | 8.061 B (`0x5A00..0x797C`) | 131 B fins als fons |
+| Codi resident (`_CODE`) | 14.106 B (`0x0100..0x381A`) | 6 B fins a `0x3820` |
+| Codi C6 compartit | 8.185 B (`0x5A00..0x79F9`) | 7 B fins als fons (`0x7A00`) |
 
 ---
 
@@ -81,11 +81,11 @@ Amb uns **45 ms de treball** durant l’scroll es perd el segon VBL. El fotogram
 
 | Rang | Contingut |
 |---|---|
-| `0x0038..` | Vector ISR IM1 (300 Hz; música a 50 Hz) |
-| `0x0100..0x37EC` | Codi resident (`_CODE`), **14.060 B** |
-| `0x37ED..0x37FF` | Marge de codi de **19 B** |
-| `0x3800..0x3D17` | Dades residents (`_DATA`), **1.304 B** |
-| `0x3D18..0x3D1F` | `_INITIALIZED` i `_INITIALIZER`, 4 B cadascun |
+| `0x0038..` | Vector ISR IM1 (300 Hz; VSYNC flip i música/SFX a 50 Hz) |
+| `0x0100..0x381A` | Codi resident (`_CODE`), **14.106 B** |
+| `0x381B..0x381F` | Marge de codi de **6 B** |
+| `0x3820..0x3D3A` | Dades residents (`_DATA`), **1.306 B** |
+| `0x3D3B..0x3D42` | `_INITIALIZED` i `_INITIALIZER`, 4 B cadascun |
 | `0x3D80..0x3D8F` | Canari de pila de 8 paraules `0xAA55` |
 | `0x3D90` fins a `SP=0x3FFE` | **622 B** de pila |
 
@@ -95,10 +95,10 @@ Resol les adreces de depuració a `obj/bluesb.map` després de cada compilació.
 
 | Banc | Layout actual | Funció |
 |---|---|---|
-| **C0 / C1** | AKG des de `0x4000`, HUD des de `0x4C01`, cançó i contingut variable des de `0x5000`, paràmetres a `0x7680`, FDC a `0x7800`, LVLCHS a `0x7C00`, motor SFX a `0x7F5E..0x7FFF` | Música, HUD, SFX 50 Hz, codi i càrrega |
+| **C0 / C1** | AKG des de `0x4000`, HUD des de `0x4C05`, cançó i contingut variable des de `0x5000`, paràmetres a `0x7680`, FDC a `0x7800`, LVLCHS a `0x7C00`, motor SFX a `0x7F5E..0x7FFF` | Música, HUD, SFX 50 Hz, codi i càrrega |
 | **C4** | FRONT i després tileset des de `0x4000` | Menús i gràfics del nivell |
 | **C5** | Mapa, sales, TRIG, codi i taula de salts a `0x7FE8` | Plataformes i interaccions |
-| **C6** | Memòria cau a `0x4C00..0x57FF`, dades a `0x5800..0x59FE`, codi L1 a `0x5A00..0x797C`, fons a `0x7A00..0x7FFF` | Enemics, projectils, col·lisions i còpia del HUD |
+| **C6** | Memòria cau a `0x4C00..0x57FF`, dades a `0x5800..0x59FF`, codi compartit a `0x5A00..0x79F9`, fons a `0x7A00..0x7FFF` | Enemics, projectils, col·lisions i còpia del HUD |
 | **C7** | Frames de Jake/Elwood i objectes; restore del jugador a `0x7E80` (128 B) | Sprites del jugador, caixa/globus/paraigües, ascensors, LUT de flip. |
 
 ### 4.3 Doble buffer VRAM
@@ -181,11 +181,9 @@ captura evidència amb `py -3 tools/qa_capture.py <ID>`, i els canvis s'agrupen
 per lots. Només els blockers (crash, corrupció persistent, nivell impossible) es
 corregeixen immediatament.
 
-### Llavors per a `obj/` buit
+### Llavors i build des de zero (`obj/` buit)
 
-`build.py` genera placeholders per a `disk_tables.h`, `crt_addrs.h`, `starter_tables.h`, `enemy_ext.s` i `bank_equ.s`. Recepta al CHANGELOG (19/11/2026).
-
-**Atenció**: `gen_enemy4_frames.py` **no** reprodueix l'`ENEMI4.BIN` original (casament de paletes del 12/11 no reflectit al generador). Està blindat via `mark_fresh`; cal corregir el generador abans de buidar `obj/`.
+`build.py` és autosuficient: llegeix les taules DOS des de `tools/dos_level_tables.json`, fa un enllaç bootstrap inicial del resident (`resident_bootstrap.s`) quan `obj/bluesb.map` no existeix, i genera placeholders per a `disk_tables.h`, `crt_addrs.h`, `starter_tables.h` i `enemy_ext.s`. Els binaris d'enemics `assets/bbdata/ENEMI1..6.BIN` són entrades directes del build a Git i no es regeneren automàticament.
 
 ---
 
@@ -202,7 +200,7 @@ Veure [`graphics_edit/README.md`](../graphics_edit/README.md) i [`docs/AUDITORIA
 
 ## 9. Pendents i límits coneguts
 
-* El disc té **3 KiB lliures**. Queden **208 B** de codi resident i **131 B** de codi a C6 abans dels fons.
+* El disc té **3 KiB lliures**. Queden **6 B** de codi resident abans de `_DATA` (`0x3820`) i **7 B** de codi a C6 abans del pool de fons (`0x7A00`).
 * L4 s’ha provat repetidament. S’han omès alguns enemics per respectar el límit de 26 entrades.
 * La memòria cau de C6 admet sis cel·les. Si se’n necessiten més, augmenten les descompressions.
 * Després de canviar el carregador, cal repetir també les transicions fins a L6 i el retorn al menú. La prova automàtica de L1 només cobreix l’arrencada, el mapa i el primer moviment.
@@ -213,6 +211,8 @@ Veure [`graphics_edit/README.md`](../graphics_edit/README.md) i [`docs/AUDITORIA
 
 | Document | Contingut |
 |---|---|
+| [`docs/DOCUMENTACIO_TECNICA.md`](DOCUMENTACIO_TECNICA.md) | Documentació tècnica unificada completa |
+| [`docs/PERF_RELEASE.md`](PERF_RELEASE.md) | Mesures i anàlisi de rendiment pre/post optimitzacions Z80 |
 | [`docs/CHANGELOG.md`](CHANGELOG.md) | Registre cronològic de canvis i sessions |
 | [`docs/PERF_REPORT_L1L2.md`](PERF_REPORT_L1L2.md) | Mesures i anàlisi de rendiment |
 | [`docs/ARQUITECTURA_25FPS.md`](ARQUITECTURA_25FPS.md) | Disseny del pacing i doble buffer |
@@ -221,5 +221,5 @@ Veure [`graphics_edit/README.md`](../graphics_edit/README.md) i [`docs/AUDITORIA
 | [`docs/PLA_NIVELLS_UNIVERSAL.md`](PLA_NIVELLS_UNIVERSAL.md) | Arquitectura multi-nivell |
 | [`docs/DOS_CPC_COORDINATES.md`](DOS_CPC_COORDINATES.md) | Coordenades DOS ↔ CPC |
 | [`docs/ZESARUX_ZRCP.md`](ZESARUX_ZRCP.md) | Depuració remota |
-| [`docs/INFORME_GOAL_HUD_SCROLL.md`](INFORME_GOAL_HUD_SCROLL.md) | Historial del bug del HUD en scroll |
-| [`docs/INFORME_GOAL_OPTIMITZACIO_L1L2.md`](INFORME_GOAL_OPTIMITZACIO_L1L2.md) | Historial de la primera optimització L1/L2 |
+| [`docs/archive/INFORME_GOAL_HUD_SCROLL.md`](archive/INFORME_GOAL_HUD_SCROLL.md) | Historial del bug del HUD en scroll |
+| [`docs/archive/INFORME_GOAL_OPTIMITZACIO_L1L2.md`](archive/INFORME_GOAL_OPTIMITZACIO_L1L2.md) | Historial de la primera optimització L1/L2 |

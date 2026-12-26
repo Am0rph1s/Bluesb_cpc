@@ -36,21 +36,21 @@ Substitueix `engine/assets_fdc.s` mantenint exactament la mateixa ABI (`_assets_
 ## 3. Mapa de slots (524.288 B, 12/32 slots usats, 320 KiB lliures)
 
 - **Slot 0 (`0x0000..0x3FFF`)**: `ddn_boot.bin` (`0x0000`, 20 B) + `ddn_tramp.bin` (`0x0100`, 343 B).
-- **Slots 1..10**: tots els actius empaquetats seqüencialment (`FSPLASH`, `FSELECT`, `FMAP`, `JAKE`, `ELWOOD`, `L1WORLD`..`L6ENEMI`, `MUSBANK_DDN` 8.448 B, `FDC`/`DDN_LOADER` 785 B, `FRONT_DDN` 2.480 B, `GAME_DDN` 15.392 B amb 0 deriva vs `bluesb.map`).
+- **Slots 1..10**: tots els actius empaquetats seqüencialment (`FSPLASH`, `FSELECT`, `FMAP`, `JAKE`, `ELWOOD`, `L1WORLD`..`L6ENEMI`, `MUSBANK_DDN` 8.448 B, `FDC`/`DDN_LOADER` 785 B, `FRONT_DDN` 2.480 B, `GAME_DDN` 15.426 B amb 0 deriva vs `bluesb.map`).
 - **Slots 11..31** (més l'espai restant de l'slot 10): buits (`0xFF`, 320 KiB lliures).
 
 ## 4. Comandes de compilació i verificació
 
 ```powershell
 # Compilar només la ROM Dandanator (sobre els artefactes ja existents d'obj/)
-py tools/build_dandanator.py
+py -3 tools/build_dandanator.py
 
-# Compilació completa DSK + Dandanator ROM
-py tools/build.py --dandanator
+# Compilació completa des de zero: DSK + verificació + Dandanator ROM
+py -3 tools/build.py --check --dandanator
 
 # Verificació end-to-end headless a ZEsarUX 13.0 (Splash, Select, Map, L1..L6, load_front_bank, moviment)
-py tools/smoke_dandanator.py
+py -3 tools/smoke_dandanator.py
 
 # Verificar que bluesb.dsk segueix intacte
-py tools/smoke_test.py --dsk-only
+py -3 tools/smoke_test.py --dsk-only
 ```

@@ -123,24 +123,13 @@ py -3 tools/build_dandanator.py      # Genera bluesb_dandanator.rom (512 KiB)
 py -3 tools/smoke_dandanator.py      # Verifica Splash -> Select -> Map -> L1..L6 a ZEsarUX
 ```
 
-En un clon nou, la compilació comprova totes les entrades abans de generar
-cap fitxer. Si hi falten recursos locals, el missatge en dóna les rutes
-exactes. Copia a `assets/bbdata/` els binaris del projecte que no són a
-Git i, a `tools/blues_dos/bb/`, els fitxers locals de referència
-`staticres.c` i `level.c` de la mateixa revisió que s'ha fet servir per
-preparar la versió. Els binaris editats `ENEMI1.BIN` a `ENEMI6.BIN` són
-entrades del build. Reimporta'ls explícitament quan modifiquis l'art.
+En un clon nou, totes les entrades necessàries (binaris editats, tilesets,
+mapes i taules `tools/dos_level_tables.json`) ja són al repositori. Només
+cal tenir SDCC 4.5.0+ al `PATH` (o a `C:\Program Files\SDCC\bin\`), Python 3
+i .NET/C#. Els binaris editats `ENEMI1.BIN` a `ENEMI6.BIN` són entrades
+del build: reimporta'ls explícitament quan modifiquis l'art.
 
-Des del clon nou també pots importar les entrades que hi faltin a partir
-d’una còpia local que ja compili. L’eina conserva els fitxers existents
-i verifica que l’origen tingui totes les entrades abans de copiar.
-
-```powershell
-py -3 tools/import_build_inputs.py C:\Projects\bluesb_cpc --dry-run
-py -3 tools/import_build_inputs.py C:\Projects\bluesb_cpc
-```
-
-Per comprovar el DSK i generar també la ROM, executa:
+Per compilar des de zero, comprovar el DSK i generar també la ROM:
 
 ```powershell
 py -3 tools/build.py --check --dandanator

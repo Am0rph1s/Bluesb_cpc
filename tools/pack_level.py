@@ -87,7 +87,19 @@ DOS_ANIM_SEQS = {
 }
 
 
-def parse_staticres_arrays(path):
+DOS_TABLES_JSON = os.path.join(HERE, "dos_level_tables.json")
+
+
+def load_dos_tables():
+    """Carrega les taules DOS pre-extretes de tools/dos_level_tables.json."""
+    import json
+    with open(DOS_TABLES_JSON, "r", encoding="utf-8") as f:
+        return json.load(f)
+
+
+def parse_staticres_arrays(path=None):
+    if (path is None or not os.path.isfile(path)) and os.path.isfile(DOS_TABLES_JSON):
+        return load_dos_tables()["arrays"]
     txt = open(path, "r", encoding="utf-8", errors="replace").read()
     arrays = {}
     for m in re.finditer(r"const\s+\w+\s+(\w+)\[\]\s*=\s*\{([^}]*)\}", txt, re.S):
@@ -108,14 +120,19 @@ def load_dos_anim_seqs(staticres_path, arrays):
     Cada array es [pos_inicial, llargada, frame0, ...]. Substitueix la
     llista manual DOS_ANIM_SEQS, que no cobria les 20 sequencies del L4.
     """
-    txt = open(staticres_path, "r", encoding="utf-8", errors="replace").read()
     seqs = {}
-    for base, list_name in ((0, "level_tilesdata_1e8c"),
-                            (128, "level_tilesdata_1fe8")):
-        m = re.search(list_name + r"\[\]\s*=\s*\{(.*?)\};", txt, re.S)
-        if not m:
-            continue
-        names = [x.strip() for x in m.group(1).split(",") if x.strip()]
+    if os.path.isfile(DOS_TABLES_JSON):
+        tbl = load_dos_tables()
+        lists = ((0, tbl["level_tilesdata_1e8c"]), (128, tbl["level_tilesdata_1fe8"]))
+    else:
+        txt = open(staticres_path, "r", encoding="utf-8", errors="replace").read()
+        lists = []
+        for base, list_name in ((0, "level_tilesdata_1e8c"),
+                                (128, "level_tilesdata_1fe8")):
+            m = re.search(list_name + r"\[\]\s*=\s*\{(.*?)\};", txt, re.S)
+            if m:
+                lists.append((base, [x.strip() for x in m.group(1).split(",") if x.strip()]))
+    for base, names in lists:
         for i, name in enumerate(names):
             vals = arrays.get(name)
             if not vals or len(vals) < 2:
@@ -284,11 +301,16 @@ def build_level_pkg(level_idx=0, out_dir=None):
                 c += 1
 
     # Extreure les taules de triggers d'ítems/bonus/malus (byte 6 de TRIG.BIN -> level_triggersdata_2030)
-    txt = open(staticres_path, "r", encoding="utf-8", errors="replace").read()
-    m6 = re.search(r"level_triggersdata_2030\[\]\s*=\s*\{([^}]*)\}", txt, re.S)
-    names6 = [x.strip() for x in m6.group(1).split(",") if x.strip()]
-    m4b = re.search(r"level_tilesdata_1fe8\[\]\s*=\s*\{([^}]*)\}", txt, re.S)
-    names4b = [x.strip() for x in m4b.group(1).split(",") if x.strip() and x.strip() != "0"]
+    if os.path.isfile(DOS_TABLES_JSON):
+        tbl = load_dos_tables()
+        names6 = tbl["level_triggersdata_2030"]
+        names4b = [x for x in tbl["level_tilesdata_1fe8"] if x != "0"]
+    else:
+        txt = open(staticres_path, "r", encoding="utf-8", errors="replace").read()
+        m6 = re.search(r"level_triggersdata_2030\[\]\s*=\s*\{([^}]*)\}", txt, re.S)
+        names6 = [x.strip() for x in m6.group(1).split(",") if x.strip()]
+        m4b = re.search(r"level_tilesdata_1fe8\[\]\s*=\s*\{([^}]*)\}", txt, re.S)
+        names4b = [x.strip() for x in m4b.group(1).split(",") if x.strip() and x.strip() != "0"]
 
     used_b6 = sorted(set(trig_bin[t * 10 + 6] for t in range(256) if trig_bin[t * 10 + 6] != 255))
     # L'àcid (kind=10, b6=2/3/4) es gestiona per b6 directe a moving_bank
@@ -733,10 +755,13 @@ def build_level_pkg(level_idx=0, out_dir=None):
     prm = bytearray()
     prm += bytes((0xB0, 1))                  # magic, version
     room_count = len(rooms_bin) // 200
-    txt_level = open(os.path.join(HERE, "blues_dos", "bb", "level.c"),
-                     encoding="latin1").read()
-    mpos = re.search(r"uint8_t\s+pos\[\]\s*=\s*\{([^}]*)\}", txt_level)
-    room_pos = [int(x.strip(), 0) for x in mpos.group(1).split(",") if x.strip()]
+    if os.path.isfile(DOS_TABLES_JSON):
+        room_pos = load_dos_tables()["room_pos"]
+    else:
+        txt_level = open(os.path.join(HERE, "blues_dos", "bb", "level.c"),
+                         encoding="latin1").read()
+        mpos = re.search(r"uint8_t\s+pos\[\]\s*=\s*\{([^}]*)\}", txt_level)
+        room_pos = [int(x.strip(), 0) for x in mpos.group(1).split(",") if x.strip()]
     r0 = room_pos[level_idx] if level_idx < len(room_pos) else 0
     room_total_cols = 20 * room_count
     if room_count == 0:

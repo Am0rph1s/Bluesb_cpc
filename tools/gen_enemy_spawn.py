@@ -141,8 +141,10 @@ def generate(level_idx, out_path):
         print(f"{out_path}: {len(l1_spawns)} walkers actius")
         return
 
+    dos_json = os.path.join(HERE, "dos_level_tables.json")
     arrays = parse_staticres_arrays(
-        os.path.join(PROJ, "tools", "blues_dos", "bb", "staticres.c"))
+        None if os.path.isfile(dos_json)
+        else os.path.join(PROJ, "tools", "blues_dos", "bb", "staticres.c"))
     lname = LEVEL_NAMES[level_idx]
     xs = arrays["level_xpos_" + lname]
     ys = arrays["level_ypos_" + lname]

@@ -21,8 +21,10 @@ sys.path.insert(0, HERE)
 from ihx2bin import convert_ihx          # noqa: E402
 from dskutil import DskPatcher, create_empty_cpc_dsk, amsdos_header  # noqa: E402
 
-SDCC    = r"C:\Program Files\SDCC\bin\sdcc.exe"
-SDASZ80 = r"C:\Program Files\SDCC\bin\sdasz80.exe"
+_SDCC_DEF    = r"C:\Program Files\SDCC\bin\sdcc.exe"
+_SDASZ80_DEF = r"C:\Program Files\SDCC\bin\sdasz80.exe"
+SDCC    = _SDCC_DEF if os.path.isfile(_SDCC_DEF) else (shutil.which("sdcc") or _SDCC_DEF)
+SDASZ80 = _SDASZ80_DEF if os.path.isfile(_SDASZ80_DEF) else (shutil.which("sdasz80") or _SDASZ80_DEF)
 
 CFLAGS    = ["-mz80", "--opt-code-size", "--max-allocs-per-node", "15000",
              "--disable-warning", "110"]
@@ -749,7 +751,9 @@ def build_enemybank(force, level_idx=None):
                 sys.exit(1)
         _sync(hdr_src, hdr)
         spawn_h = os.path.join(vdir, "enemy_spawn.h")
-        spawn_src = os.path.join(PROJ, "tools", "blues_dos", "bb", "staticres.c")
+        spawn_src = os.path.join(HERE, "dos_level_tables.json")
+        if not os.path.isfile(spawn_src):
+            spawn_src = os.path.join(PROJ, "tools", "blues_dos", "bb", "staticres.c")
         spawn_gen = os.path.join(HERE, "gen_enemy_spawn.py")
         if force or is_stale(spawn_h, [spawn_src, spawn_gen]):
             run([sys.executable, spawn_gen,
@@ -2240,7 +2244,7 @@ def build_resource_paths():
         assets.add(f"ENEMI{level + 1}.BIN")
     assets.update(f"ROOMS{level}.BIN" for level in (0, 2, 3, 4))
     paths = [os.path.join("assets", "bbdata", name) for name in sorted(assets)]
-    return paths + ["tools/blues_dos/bb/staticres.c", "tools/blues_dos/bb/level.c",
+    return paths + ["tools/dos_level_tables.json",
                     MUS_PLAYER_SRC, MUS_INTRO_SRC, MUS_MAIN_SRC, MUS_THEME1_SRC, MUS_THEME2_SRC]
 
 

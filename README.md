@@ -123,6 +123,24 @@ py -3 tools/build_dandanator.py      # Genera bluesb_dandanator.rom (512 KiB)
 py -3 tools/smoke_dandanator.py      # Verifica Splash -> Select -> Map -> L1..L6 a ZEsarUX
 ```
 
+En un clon nou, la compilació comprova totes les entrades abans de generar
+cap fitxer. Si hi falten recursos locals, el missatge en dóna les rutes
+exactes. Copia a `assets/bbdata/` els binaris del projecte que no són a
+Git i, a `tools/blues_dos/bb/`, els fitxers locals de referència
+`staticres.c` i `level.c` de la mateixa revisió que s'ha fet servir per
+preparar la versió. Els binaris editats `ENEMI1.BIN` a `ENEMI6.BIN` són
+entrades del build. Reimporta'ls explícitament quan modifiquis l'art.
+
+Per comprovar el DSK i generar també la ROM, executa:
+
+```powershell
+py -3 tools/build.py --check --dandanator
+```
+
+El primer enllaç genera el mapa de símbols del resident. La fase següent
+fa servir les adreces definitives per generar `GAME.BIN`. No cal copiar
+cap fitxer de `obj/` d'una compilació anterior.
+
 La caché és per hash de contingut: un canvi de comentari també invalida la
 recompilació. El ~7 s s'aplica a builds sense canvis de fonts.
 

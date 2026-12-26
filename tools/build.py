@@ -798,21 +798,10 @@ def build_enemybank(force, level_idx=None):
                 max_length=en_code_l)
     frames_path = ENEMY_FRAMES if level_idx in (None, 0) else \
         os.path.join(PROJ, "assets", "bbdata", "ENEMI%d.BIN" % (level_idx + 1))
-    _edit_enemy_dirs = {
-        1: "level2_factory",
-        2: "level3_prison",
-        3: "level4_sewers",
-        4: "level5_city",
-        5: "level6_concert",
-    }
-    if level_idx in _edit_enemy_dirs:
-        n = level_idx + 1
-        gen_n = os.path.join(PROJ, "tools", "gen_enemy%d_frames.py" % n)
-        sqv_n = os.path.join(PROJ, "assets", "bbdata", "ENEMI%d.SQV" % n)
-        edit_n = os.path.join(PROJ, "graphics_edit", _edit_enemy_dirs[level_idx], "edit", "enemies_cpc.png")
-        if not (os.path.exists(edit_n) and os.path.exists(frames_path)) and (force or is_stale(frames_path, [gen_n, sqv_n])):
-            run([sys.executable, gen_n])
-            mark_fresh(frames_path, [gen_n, sqv_n])
+    # The checked-in enemy frames preserve the edits made with the graphics tools.
+    # Reimport or regenerate them explicitly when changing the source artwork.
+    if not os.path.isfile(frames_path):
+        raise FileNotFoundError(f"Missing enemy asset {frames_path}. Restore it from Git.")
     frames = open(frames_path, "rb").read()
     code = open(code_path, "rb").read()
     assert len(frames) % 512 == 0 and len(frames) // 512 >= 14, len(frames)
@@ -1278,7 +1267,7 @@ def build_music(force):
     hb_ihx = os.path.join(obj, "hudbank.ihx")
     run([SDCC, "-mz80", "--no-std-crt0", "--code-loc", "0x%04X" % hb_base,
          "--data-loc", "0x%04X" % hb_data] +
-        [hb_rel, equ_rel, os.path.join(obj, "enemy_ext.rel")] + ["-o", hb_ihx])
+        [hb_rel, equ_rel, assemble_equ(os.path.join(obj, "enemy_ext.s"), force)] + ["-o", hb_ihx])
     hb_map = os.path.join(obj, "hudbank.map")
     code_s, code_l = map_area(hb_map, "CODE")
     data_s, data_l = map_area(hb_map, "DATA")
@@ -1398,7 +1387,15 @@ def build_music(force):
     return mbin, mainbin
 
 
-def compile_and_link(force):
+def assemble_equ(src, force=False):
+    rel = os.path.splitext(src)[0] + ".rel"
+    if force or is_stale(rel, [src]):
+        run([SDASZ80, "-plosgff", rel, src])
+        mark_fresh(rel, [src])
+    return rel
+
+
+def compile_and_link(force, *, bootstrap=False):
     obj = os.path.join(PROJ, "obj")
     objs = []
     for rel_src in ASM_SOURCES:
@@ -1418,42 +1415,26 @@ def compile_and_link(force):
             mark_fresh(rel, [src] + headers)
         if rel_src not in GAME_LINK_SKIP:
             objs.append(rel)
-    # EQU de musica (obj/mus_ext.s, generat per build_music() ABANS d'aqui):
-    # _akg_init/_akg_play en finestra C1 (els crida engine/mus.s).
-    mus_ext_s = os.path.join(obj, "mus_ext.s")
-    mus_ext_rel = os.path.join(obj, "mus_ext.rel")
-    if not os.path.exists(mus_ext_s):
-        print("\n[FATAL] obj/mus_ext.s no existeix: build_music() ha de correr abans de compile_and_link!")
-        sys.exit(1)
-    if force or is_stale(mus_ext_rel, [mus_ext_s]):
-        run([SDASZ80, "-plosgff", mus_ext_rel, mus_ext_s])
-        mark_fresh(mus_ext_rel, [mus_ext_s])
-    objs.append(mus_ext_rel)
-    # EQU del HUD/GAME OVER (obj/hud_ext.s, generat per build_music): adreces
-    # del codi comu al C1 compartit (MUSBANK).
-    hud_ext_s = os.path.join(obj, "hud_ext.s")
-    hud_ext_rel = os.path.join(obj, "hud_ext.rel")
-    if not os.path.exists(hud_ext_s):
-        print("\n[FATAL] obj/hud_ext.s no existeix: build_music() ha de correr abans!")
-        sys.exit(1)
-    if force or is_stale(hud_ext_rel, [hud_ext_s]):
-        run([SDASZ80, "-plosgff", hud_ext_rel, hud_ext_s])
-        mark_fresh(hud_ext_rel, [hud_ext_s])
-    objs.append(hud_ext_rel)
-    # EQU d'enemics/HUD (obj/enemy_ext.s: _s_hud_strips a C2; llavor al
-    # main(), real des de build_enemybank). render.c hi accedeix banked.
-    en_ext_s = os.path.join(obj, "enemy_ext.s")
-    en_ext_rel = os.path.join(obj, "enemy_ext.rel")
-    if not os.path.exists(en_ext_s):
-        print("\n[FATAL] obj/enemy_ext.s no existeix: el main() n'ha de posar llavor!")
-        sys.exit(1)
-    if force or is_stale(en_ext_rel, [en_ext_s]):
-        run([SDASZ80, "-plosgff", en_ext_rel, en_ext_s])
-        mark_fresh(en_ext_rel, [en_ext_s])
-    objs.append(en_ext_rel)
+    # The first link only produces a symbol map for the banked code.
+    # Absolute placeholders add no bytes and are never used in GAME.BIN.
+    if bootstrap:
+        names = ("_akg_init", "_akg_play", "_akg_stop", "_hud_init_o",
+                 "_hud_render_o", "_gameover_o", "_acid_hurt_o", "_game_pause_o")
+        stub = os.path.join(obj, "resident_bootstrap.s")
+        with open(stub, "w") as f:
+            f.write("    .module resident_bootstrap\n")
+            for name in names:
+                f.write(f"    .globl {name}\n{name} = 0\n")
+        objs.append(assemble_equ(stub, force=True))
+    else:
+        for name in ("mus_ext.s", "hud_ext.s"):
+            objs.append(assemble_equ(os.path.join(obj, name), force))
+    objs.append(assemble_equ(os.path.join(obj, "enemy_ext.s"), force))
     ihx = os.path.join(obj, PROGNAME + ".ihx")
     run([SDCC] + LINKARGS + objs + ["-o", ihx])
     map_path = os.path.join(obj, PROGNAME + ".map")
+    if bootstrap:
+        return
     game_path = os.path.join(obj, "GAME.BIN")
     convert_ihx(ihx, game_path, start_addr=0x0100, max_length=image_length(map_path, 0x0100))
     report_and_assert_memory_budget(map_path)
@@ -2247,7 +2228,29 @@ def placeholder_header():
     return "\n".join(lines) + "\n"
 
 
+def check_build_inputs():
+    """Report source assets and toolchain dependencies before writing outputs."""
+    assets = {"PFRAMES.BIN", "ELWOOD.BIN", "EXTRA.BIN", "SPRITE.SQV",
+              "DANCE20.BIN", "MAPSTICK.BIN", "ELEV.BIN", "PRESS.BIN",
+              "SCAFFOLD.BIN", "LIFT6.BIN"}
+    for _, screen in FRONT_SCREENS:
+        assets.update((screen + ".BIN", screen + ".PALHW"))
+    for level in range(6):
+        assets.update(f"{name}{level}.BIN" for name in ("MAP", "TRIG", "TILESET", "DOORS"))
+        assets.add(f"ENEMI{level + 1}.BIN")
+    assets.update(f"ROOMS{level}.BIN" for level in (0, 2, 3, 4))
+    inputs = [os.path.join("assets", "bbdata", name) for name in sorted(assets)]
+    inputs += ["tools/blues_dos/bb/staticres.c", "tools/blues_dos/bb/level.c",
+               MUS_PLAYER_SRC, MUS_INTRO_SRC, MUS_MAIN_SRC, MUS_THEME1_SRC, MUS_THEME2_SRC,
+               SDCC, SDASZ80]
+    missing = [path for path in inputs if not os.path.isfile(os.path.join(PROJ, path))]
+    if missing:
+        detail = "\n".join(f"  - {path}" for path in missing)
+        raise SystemExit("Missing build inputs (see README.md):\n" + detail)
+
+
 def main():
+    check_build_inputs()
     force = "-f" in sys.argv or "--force" in sys.argv
     os.makedirs(os.path.join(PROJ, "obj"), exist_ok=True)
     zx0_pack_all()  # F1-FRONT: pantalles .ZX0 a obj/ (FSELECT amb cua DANCE)
@@ -2289,6 +2292,10 @@ def main():
     for lvl_i in range(6):
         vdir = os.path.join(PROJ, "obj", f"lvl{lvl_i}")
         pack_level.build_level_pkg(lvl_i, vdir)
+
+    if not os.path.isfile(os.path.join(PROJ, "obj", PROGNAME + ".map")):
+        print("Bootstrap: linking the resident symbol map")
+        compile_and_link(False, bootstrap=True)
 
     prev = None
     prev_crt = None

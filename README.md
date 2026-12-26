@@ -131,6 +131,15 @@ Git i, a `tools/blues_dos/bb/`, els fitxers locals de referència
 preparar la versió. Els binaris editats `ENEMI1.BIN` a `ENEMI6.BIN` són
 entrades del build. Reimporta'ls explícitament quan modifiquis l'art.
 
+Des del clon nou també pots importar les entrades que hi faltin a partir
+d’una còpia local que ja compili. L’eina conserva els fitxers existents
+i verifica que l’origen tingui totes les entrades abans de copiar.
+
+```powershell
+py -3 tools/import_build_inputs.py C:\Projects\bluesb_cpc --dry-run
+py -3 tools/import_build_inputs.py C:\Projects\bluesb_cpc
+```
+
 Per comprovar el DSK i generar també la ROM, executa:
 
 ```powershell

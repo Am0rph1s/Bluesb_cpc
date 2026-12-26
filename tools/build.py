@@ -2228,8 +2228,8 @@ def placeholder_header():
     return "\n".join(lines) + "\n"
 
 
-def check_build_inputs():
-    """Report source assets and toolchain dependencies before writing outputs."""
+def build_resource_paths():
+    """Return repository-relative paths for the source assets."""
     assets = {"PFRAMES.BIN", "ELWOOD.BIN", "EXTRA.BIN", "SPRITE.SQV",
               "DANCE20.BIN", "MAPSTICK.BIN", "ELEV.BIN", "PRESS.BIN",
               "SCAFFOLD.BIN", "LIFT6.BIN"}
@@ -2239,10 +2239,14 @@ def check_build_inputs():
         assets.update(f"{name}{level}.BIN" for name in ("MAP", "TRIG", "TILESET", "DOORS"))
         assets.add(f"ENEMI{level + 1}.BIN")
     assets.update(f"ROOMS{level}.BIN" for level in (0, 2, 3, 4))
-    inputs = [os.path.join("assets", "bbdata", name) for name in sorted(assets)]
-    inputs += ["tools/blues_dos/bb/staticres.c", "tools/blues_dos/bb/level.c",
-               MUS_PLAYER_SRC, MUS_INTRO_SRC, MUS_MAIN_SRC, MUS_THEME1_SRC, MUS_THEME2_SRC,
-               SDCC, SDASZ80]
+    paths = [os.path.join("assets", "bbdata", name) for name in sorted(assets)]
+    return paths + ["tools/blues_dos/bb/staticres.c", "tools/blues_dos/bb/level.c",
+                    MUS_PLAYER_SRC, MUS_INTRO_SRC, MUS_MAIN_SRC, MUS_THEME1_SRC, MUS_THEME2_SRC]
+
+
+def check_build_inputs():
+    """Report source assets and toolchain dependencies before writing outputs."""
+    inputs = build_resource_paths() + [SDCC, SDASZ80]
     missing = [path for path in inputs if not os.path.isfile(os.path.join(PROJ, path))]
     if missing:
         detail = "\n".join(f"  - {path}" for path in missing)

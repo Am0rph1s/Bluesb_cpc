@@ -5,7 +5,7 @@
 // Generat per tools/build.py. NO EDITAR.
 #define GAME_START 0x1552
 #define GAME_LEN 15426
-#define GAME_CRC 0x7580
+#define GAME_CRC 0xF831
 #define FDC_LEN 913
 #define CRC_FDC 0x1F01
 #define FRONT_LEN 2608

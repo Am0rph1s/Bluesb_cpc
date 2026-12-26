@@ -1258,6 +1258,7 @@ void main(void) {
     mus_stop();
     g_mus_hold = 1;
 
+#ifdef DEBUG_LEVEL_SELECT
     cpct_scanKeyboard_f();
     if (cpct_isKeyPressed(Key_1)) g_map_level = 0;
     else if (cpct_isKeyPressed(Key_2)) g_map_level = 1;
@@ -1265,6 +1266,7 @@ void main(void) {
     else if (cpct_isKeyPressed(Key_4)) g_map_level = 3;
     else if (cpct_isKeyPressed(Key_5)) g_map_level = 4;
     else if (cpct_isKeyPressed(Key_6)) g_map_level = 5;
+#endif
 
     load_level_packages();
 

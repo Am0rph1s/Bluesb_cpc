@@ -7,6 +7,7 @@ tools/blues_dos/
 obj/
 *.dsk
 *.bin
+bluesb_dandanator_debug.rom
 !assets/bbdata/PFRAMES.BIN
 !assets/bbdata/ELWOOD.BIN
 !assets/bbdata/EXTRA.BIN

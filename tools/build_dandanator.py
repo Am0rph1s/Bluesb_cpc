@@ -230,7 +230,7 @@ def build_front_ddn(ddn_dir, front_ext_s, force=False):
     return raw
 
 
-def build_game_ddn(ddn_dir, force=False):
+def build_game_ddn(ddn_dir, force=False, debug=False):
     """Compila src/main.c amb -DDANDANATOR_BUILD i enllaca GAME_DDN.BIN
     reutilitzant els altres .rel d'obj/."""
     obj = os.path.join(PROJ, "obj")
@@ -247,8 +247,9 @@ def build_game_ddn(ddn_dir, force=False):
             rel = os.path.join(ddn_dir, "main_ddn.rel")
             hdrs = [os.path.join(PROJ, h) for h in build.C_HEADERS["src/main.c"]
                     if h != "src/disk_tables.h"] + [os.path.join(ddn_dir, "ddn_disk_tables.h")]
+            extra_defs = ["-DDANDANATOR_BUILD"] + (["-DDEBUG_LEVEL_SELECT"] if debug else [])
             if force or build.is_stale(rel, [src] + hdrs):
-                build.run([build.SDCC, "-DDANDANATOR_BUILD", "-I" + ddn_dir] +
+                build.run([build.SDCC] + extra_defs + ["-I" + ddn_dir] +
                           build.INCLUDES + build.CFLAGS + ["-c", src, "-o", rel])
                 build.mark_fresh(rel, [src] + hdrs)
             objs.append(rel)
@@ -391,10 +392,18 @@ def check_fdfdfd_guards(bins):
         print("GUARD 0xFDFDFD %-14s: %d / %d OK" % (label, cnt, expected_max))
 
 
-def build_all(force=False):
+def build_all(force=False, debug=False):
     ddn_dir = os.path.join(PROJ, "obj", "dandanator")
     os.makedirs(ddn_dir, exist_ok=True)
     obj = os.path.join(PROJ, "obj")
+    mode_file = os.path.join(ddn_dir, "build_mode.txt")
+    want_mode = "debug" if debug else "release"
+    prev_mode = open(mode_file).read().strip() if os.path.isfile(mode_file) else None
+    if prev_mode != want_mode:
+        main_ddn_rel = os.path.join(ddn_dir, "main_ddn.rel")
+        if os.path.isfile(main_ddn_rel):
+            os.remove(main_ddn_rel)
+        open(mode_file, "w").write(want_mode)
 
     # Assegura prerequisits (.ZX0 / .PAK / obj/bluesb.map / obj/*.rel)
     need_files = [
@@ -441,7 +450,7 @@ def build_all(force=False):
     dhdr_path = os.path.join(ddn_dir, "ddn_disk_tables.h")
     if not os.path.exists(dhdr_path) or open(dhdr_path).read() != dhdr_txt:
         open(dhdr_path, "w").write(dhdr_txt)
-    game_bytes, ddn_syms = build_game_ddn(ddn_dir, force=force)
+    game_bytes, ddn_syms = build_game_ddn(ddn_dir, force=force, debug=debug)
     packer.add("GAME", game_bytes)
 
     # 6. Slot 0 boot + trampoli
@@ -459,8 +468,9 @@ def build_all(force=False):
         ("GAME_DDN.BIN", game_bytes, 0),
     ])
 
-    # Escriptura atomica de bluesb_dandanator.rom
-    rom_path = os.path.join(PROJ, "bluesb_dandanator.rom")
+    # Escriptura atomica de bluesb_dandanator.rom (o _debug.rom)
+    rom_name = "bluesb_dandanator_debug.rom" if debug else "bluesb_dandanator.rom"
+    rom_path = os.path.join(PROJ, rom_name)
     tmp_path = rom_path + ".tmp"
     open(tmp_path, "wb").write(bytes(packer.buf))
     if os.path.exists(rom_path):
@@ -479,7 +489,8 @@ def build_all(force=False):
 
 def main():
     force = "-f" in sys.argv or "--force" in sys.argv
-    build_all(force=force)
+    debug = "--debug" in sys.argv
+    build_all(force=force, debug=debug)
 
 
 if __name__ == "__main__":

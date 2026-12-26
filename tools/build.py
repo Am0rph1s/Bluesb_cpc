@@ -28,6 +28,7 @@ SDASZ80 = _SDASZ80_DEF if os.path.isfile(_SDASZ80_DEF) else (shutil.which("sdasz
 
 CFLAGS    = ["-mz80", "--opt-code-size", "--max-allocs-per-node", "15000",
              "--disable-warning", "110"]
+DEBUG_MODE = False
 # El banc C6 (enemics) va molt just: amb 15000 el codi de L3 no hi cap i amb
 # 40000 en surt ~225 B mes petit (millor assignacio de registres de SDCC).
 # Nomes s'aplica a enemy.c; la resta del projecte segueix amb CFLAGS.
@@ -2073,7 +2074,8 @@ def build_level_packages(force=False):
 
 
 def package(starter_path, starter_start, game_path):
-    dsk_path = os.path.join(PROJ, PROGNAME + ".dsk")
+    dsk_name = PROGNAME + ("_debug.dsk" if DEBUG_MODE else ".dsk")
+    dsk_path = os.path.join(PROJ, dsk_name)
     # Escrivim a un temporal i renombrem al final: si un assert de pressupost
     # (p. ex. L1ENEMI > 20 sectors) salta, NO deixem un bluesb.dsk corrupte
     # que l'emulador carregaria i es quedaria penjat.
@@ -2147,7 +2149,6 @@ def package(starter_path, starter_start, game_path):
     open(mbin_path, "wb").write(bytes(mbin_data))
 
     # Actualitzar les dades de MUSBANK dins la imatge del DSK
-    dsk_path = os.path.join(PROJ, PROGNAME + ".dsk")
     m_raw = bytes(mbin_data)
     m_hdr = amsdos_header("MUSBANK", "BIN", 0x02, 0x4000, 0x4000, len(m_raw))
     if mb_blocs is not None and len(mb_blocs) > 0:
@@ -2258,9 +2259,21 @@ def check_build_inputs():
 
 
 def main():
+    global DEBUG_MODE
     check_build_inputs()
     force = "-f" in sys.argv or "--force" in sys.argv
+    DEBUG_MODE = "--debug" in sys.argv
+    if DEBUG_MODE and "-DDEBUG_LEVEL_SELECT" not in CFLAGS:
+        CFLAGS.append("-DDEBUG_LEVEL_SELECT")
     os.makedirs(os.path.join(PROJ, "obj"), exist_ok=True)
+    mode_file = os.path.join(PROJ, "obj", "build_mode.txt")
+    want_mode = "debug" if DEBUG_MODE else "release"
+    prev_mode = open(mode_file).read().strip() if os.path.isfile(mode_file) else None
+    if prev_mode != want_mode:
+        main_rel = os.path.join(PROJ, "obj", "main.rel")
+        if os.path.isfile(main_rel):
+            os.remove(main_rel)
+        open(mode_file, "w").write(want_mode)
     zx0_pack_all()  # F1-FRONT: pantalles .ZX0 a obj/ (FSELECT amb cua DANCE)
     hdr_path = os.path.join(PROJ, "src", "disk_tables.h")
     crt_path = os.path.join(PROJ, "src", "crt_addrs.h")
@@ -2375,7 +2388,7 @@ def main():
     # Fase 0.6 (PLA_NIVELLS_UNIVERSAL): verificacio del DSK. `--check` fa la
     # comprovacio rapida (catàleg + CRC de tots els fitxers, ~2 s);
     # `--check-boot` afegeix l'arrencada real a ZEsarUX (~1-2 min).
-    if "--check" in sys.argv or "--check-boot" in sys.argv:
+    if ("--check" in sys.argv or "--check-boot" in sys.argv) and not DEBUG_MODE:
         smoke = os.path.join(HERE, "smoke_test.py")
         args = [sys.executable, smoke]
         if "--check-boot" not in sys.argv:
@@ -2386,7 +2399,7 @@ def main():
             sys.exit(1)
     if "--dandanator" in sys.argv:
         import build_dandanator
-        build_dandanator.build_all(force=force)
+        build_dandanator.build_all(force=force, debug=DEBUG_MODE)
     print()
 
 

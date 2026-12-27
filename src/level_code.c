@@ -89,10 +89,22 @@ extern LevelParams s_lv;          // parametres del nivell (RAM baixa)
 #define LC_SPR_STRIDE_BYTES  (LC_SPR_W_BYTES << 1)
 
 void lc_elev_restore_c(void) {
+#ifdef PLUS_BUILD
+    const u8 page = 0;  // Single playfield, no second background buffer.
+#else
     u8 page = (u8)bc_a;
+#endif
     u8 i;
 
+#ifndef PLUS_BUILD
     if (page > 1) return;
+#endif
+#if defined(PLUS_BUILD) && LEVEL_ID == 0
+    // Restore even after the camera leaves the lifts, until all flags clear.
+    if (!(g_mag_elevators[0].drawn[0] | g_mag_elevators[1].drawn[0] |
+          g_mag_elevators[2].drawn[0] | g_mag_elevators[3].drawn[0] |
+          g_mag_elevators[4].drawn[0])) return;
+#endif
     for (i = LC_MOVER_COUNT; i > 0; i--) {
         u8 idx = (u8)(i - 1);
         MovingElevator* e = &g_mag_elevators[LC_MOVER_BASE + idx];
@@ -124,7 +136,11 @@ void lc_elev_restore_c(void) {
 }
 
 void lc_elev_draw_c(void) {
+#ifdef PLUS_BUILD
+    const u8 page = 0;  // Single playfield, no second background buffer.
+#else
     u8 page = (u8)bc_a;
+#endif
     u16 cam_x4 = bc_b;
     u16 cam_row = bc_c;
 #if LEVEL_ID == 4
@@ -136,8 +152,19 @@ void lc_elev_draw_c(void) {
     i16 view_x_end = (i16)(view_x + 160);
     i16 view_y_end = (i16)(view_y + 160);
 
+#ifndef PLUS_BUILD
     if (page > 1) return;
+#endif
 
+#if defined(PLUS_BUILD) && LEVEL_ID == 0
+    // Reject the whole group before computing individual clip rectangles.
+    i16 right = view_x_end + LC_SPR_HALF_W;
+    if (g_mag_elevators[4].center_x >= right &&
+        g_mag_elevators[0].center_x >= right &&
+        g_mag_elevators[1].center_x >= right &&
+        g_mag_elevators[2].center_x >= right &&
+        g_mag_elevators[3].center_x >= right) return;
+#endif
     for (i = 0; i < LC_MOVER_COUNT; i++) {
         MovingElevator* e = &g_mag_elevators[LC_MOVER_BASE + i];
         i16 world_x, world_y, clip_x0, clip_x1, clip_y0, clip_y1;

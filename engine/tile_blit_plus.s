@@ -72,13 +72,16 @@ _render_tile_fast::
     ld      d, a                ;; DE = base page + byte offset, RA=0
 _render_tile_fast_de:
     push    bc                  ;; LDI descompta BC: cal preservar-lo
+    ;; 64-byte aligned tiles, half offsets 0/2/32/34. The last
+    ;; pair starts at most at xxFE. VRAM pairs are always even.
     .rept 7
     ldi
-    ldi
-    inc     hl
-    inc     hl
-    dec     de
-    dec     de
+    ld      a, (hl)
+    ld      (de), a
+    dec     e
+    inc     l
+    inc     l
+    inc     l
     ld      a, d
     add     a, #8
     ld      d, a

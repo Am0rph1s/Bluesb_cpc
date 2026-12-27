@@ -1,6 +1,6 @@
 ;; ============================================================================
 ;; plus_asic.s -- CPC Plus ASIC helpers in resident _CODE (0x0100..0x3FFF)
-;; All ASIC page (0x7FB8) accesses run with DI, never read from 0x4000..0x7FFF
+;; Except interruptible full uploads (see isr_plus.s), all ASIC page (0x7FB8) accesses run with DI, never read from 0x4000..0x7FFF
 ;; while ASIC is mapped, and unmap via 0x7FA0 before EI.
 ;; Sprite 128B nibble data is staged at resident _plus_stage first.
 ;; ============================================================================
@@ -8,6 +8,8 @@
         .optsdcc -mz80 sdcccall(1)
 
         .globl _g_bank
+        .globl _bank_set
+        .globl _bank_restore
         .globl _g_grate_left
         .globl _g_grate_right
         .globl _g_plus_bg_pal12
@@ -60,7 +62,8 @@ _g_plus_spr_flip::  .ds 1
 _g_plus_spr_clip::  .ds 1
 _g_plus_spr_grate:: .ds 1
 _g_plus_spr_expanded:: .db 0
-upx_left:           .db 0
+_asic_copy_active:: .db 0
+        .globl _g_plus_hud_split
 _g_plus_spr_x::     .ds 2
 _g_plus_spr_y::     .ds 2
 _g_plus_spr_mag::   .ds 1
@@ -357,6 +360,66 @@ flush_next:
 ;; (~1.4 scanlines DI per burst) so PRI raster IRQs are never delayed.
 ;; ----------------------------------------------------------------------------
 _plus_spr_upload::
+        ;; Only ENEMIP from banks 13..18. Slots 30/31 hold expanded
+        ;; normal/mirrored rows. Return to the caller's ROM before RET.
+        ld a, (_g_bank)
+        sub #13
+        cp #6
+        jr nc, up_packed
+        ld b, a
+        ld a, h
+        sub #0xE0
+        cp #5
+        jr c, up_regular
+        ;; Bank 13 only: EE00..EFFF maps to FC00..FFFF.
+        ld a, b
+        or a
+        jr nz, up_packed
+        ld a, h
+        sub #0xEB
+        cp #3
+        jr nc, up_l1_tail
+        ;; Bank 6: cells 11..13 at F000 (normal), F600 (mirrored).
+        ld h, a
+        add hl, hl
+        ld a, (_g_plus_spr_flip)
+        or a
+        ld a, #0xF0
+        jr z, up_l1_base
+        ld a, #0xF6
+up_l1_base:
+        add a, h
+        ld h, a
+        ld a, #6
+        jr up_exp_bank
+up_l1_tail:
+        sub #3
+        cp #2
+        jr nc, up_packed
+        ld b, #6
+up_regular:
+        ld h, a
+        add hl, hl              ;; includes vertical skip
+        ld a, b
+        add a, a
+        ld c, a
+        add a, a
+        add a, a
+        add a, c
+        add a, h
+        add a, #0xC0
+        ld h, a
+        ld a, (_g_plus_spr_flip)
+        add a, #30
+up_exp_bank:
+        push hl
+        call _bank_set
+        pop hl
+        push af
+        call _plus_spr_upload_exp
+        pop af
+        jp _bank_restore
+up_packed:
         ld b, h
         ld c, l                 ;; BC = src pointer
         ld de, #_plus_stage
@@ -519,7 +582,13 @@ up_copy_asic:
         ld d, a
         ld e, #0
         ld a, #16
-        ld (up_row), a
+        cp #16
+        jr nz, upx_copy_lp
+        ld a, (_g_plus_hud_split)
+        or a
+        jp nz, upx_full
+        ld a, #16
+        ;; LDI preserves A across each burst.
 up_copy_lp:
         di
         ld bc, #0x7FB8
@@ -530,9 +599,7 @@ up_copy_lp:
         ld bc, #0x7FA0
         out (c), c
         ei
-        ld a, (up_row)
         dec a
-        ld (up_row), a
         jr nz, up_copy_lp
         ret
 
@@ -549,7 +616,13 @@ _plus_spr_upload_exp::
         ld a, (_g_plus_spr_clip)
         or a
         jr z, upx_zeros
-        ld (upx_left), a
+        cp #16
+        jr nz, upx_copy_lp
+        ld a, (_g_plus_hud_split)
+        or a
+        jp nz, upx_full
+        ld a, #16
+        ;; LDI preserves A across each burst.
 upx_copy_lp:
         di
         ld bc, #0x7FB8
@@ -560,9 +633,7 @@ upx_copy_lp:
         ld bc, #0x7FA0
         out (c), c
         ei
-        ld a, (upx_left)
         dec a
-        ld (upx_left), a
         jr nz, upx_copy_lp
 upx_zeros:
         ld a, #16
@@ -572,8 +643,8 @@ upx_zeros:
         ld a, b
         sub c
         jr z, upx_done
-        ld (upx_left), a
 upx_zero_lp:
+        push af
         di
         ld bc, #0x7FB8
         out (c), c
@@ -585,11 +656,33 @@ upx_zero_lp:
         ld bc, #0x7FA0
         out (c), c
         ei
-        ld a, (upx_left)
+        pop af
         dec a
-        ld (upx_left), a
         jr nz, upx_zero_lp
 upx_done:
+        ret
+
+;; Split mode only. HL reads cartridge ROM, SP stays below 0x4000.
+;; PRI remains serviceable throughout the copy. ISR restores the ASIC page.
+upx_full:
+        di
+        ld (_asic_copy_active), a
+        ld bc, #0x7FB8
+        out (c), c
+        ei
+        ld a, #4
+upx_full_loop:
+        .rept 64
+        ldi
+        .endm
+        dec a
+        jp nz, upx_full_loop
+        di
+        ld bc, #0x7FA0
+        out (c), c
+        xor a
+        ld (_asic_copy_active), a
+        ei
         ret
 
 ;; ----------------------------------------------------------------------------

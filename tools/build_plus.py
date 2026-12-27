@@ -1031,6 +1031,30 @@ def build_all(force=False):
         place_in_slot(eslot, ENEMY_FRAMES_ADDR,
                       open(os.path.join(PLUS_ASSETS, f"ENEMIP{lid+1}.BIN"), "rb").read(),
                       f"ENEMIP{lid+1}")
+        # First five 16x32 enemy cells per level, two ASIC-ready orientations.
+        # Keep in sync with plus_asic.s: 10 pages of 256 bytes per level.
+        runs = [(lid * 0xA00, eslot[0x2000:0x2500])]
+        if lid == 0:  # Police aim and projectile (cells 14 and 15).
+            runs.append((0x3C00, eslot[0x2E00:0x3000]))
+        for offset, packed in runs:
+            for flip in range(2):
+                expanded = bytearray()
+                for start in range(0, len(packed), 8):
+                    row = [pixel for b in packed[start:start+8] for pixel in (b >> 4, b & 15)]
+                    expanded.extend(row[::-1] if flip else row)
+                place_in_slot(slots[30 + flip], 0xC000 + offset,
+                              bytes(expanded), f"L{lid+1}_ENEMY_EXP_{flip}")
+        # L1 cells 11..13, both orientations in spare space after theme2.
+        if lid == 0:
+            if SONG_THEME2_ADDR + len(songs["theme2"]) > 0xF000:
+                raise ValueError("theme2 overlaps expanded L1 sprites")
+            for flip in range(2):
+                expanded = bytearray()
+                for start in range(0x2B00, 0x2E00, 8):
+                    row = [v for b in eslot[start:start+8] for v in (b >> 4, b & 15)]
+                    expanded.extend(row[::-1] if flip else row)
+                place_in_slot(slots[ROM_SLOT_MUS1], 0xF000 + flip * 0x600,
+                              bytes(expanded), f"L1_EXTRA_EXP_{flip}")
         sp_bin = build.parse_spawn_header(os.path.join(vdir, "enemy_spawn.h"))
         place_in_slot(eslot, ENEMY_SPAWN_ADDR, sp_bin, f"L{lid+1}_SPAWN")
         if lv["has_code"]:

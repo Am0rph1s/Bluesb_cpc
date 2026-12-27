@@ -35,7 +35,7 @@ extern volatile u8 g_mus_ready;
 extern void mus_stop(void);
 
 // Layout fix del HUD i signatures. S'inicialitzen a hud_init_b (la imatge
-// del banc 1 no te crt0 que copiï inicialitzadors de SDCC).
+// del banc 1 no te crt0 que copiÃ¯ inicialitzadors de SDCC).
 static u8 s_hud_layout[PLAY_CHARS];
 // Signatura dels valors que influeixen al HUD (vides 0-3, vinils 4-10,
 // cors 11-13, instrument 14). 0xFFFF = pagina sense HUD valid.
@@ -82,15 +82,28 @@ static void hud_set_vinyl_digits(u8 val) {
     s_hud_layout[24] = (u8)(9 + val);
 }
 
+#ifdef PLUS_BUILD
+// HL: H = column count, L = first column.
+static void hud_blit_columns(u16 span) __naked {
+#else
 static void hud_blit_columns(void) __naked {
+#endif
     __asm
         push ix
 #ifdef PLUS_BUILD
         ; Split-Screen CPC Plus 64K: HUD sempre fix a 0xC000 RAM base (SSA = 0x3000),
         ; fila 0 a 0xC000 i fila 1 a 0xC050 sense g_vram_start ni wrap.
-        ld   hl, #0xC000
+        ld   b, h
+        ld   h, #0
+        ld   ix, #_s_hud_layout
+        ld   d, h
+        ld   e, l
+        add  ix, de
+        add  hl, hl
+        ld   h, #0xC0
         ld   (_s_cur_off20), hl
-        ld   hl, #0xC050
+        ld   de, #80
+        add  hl, de
         ld   (_s_cur_off21), hl
 #else
         ; --- 1. Calcular offsets de video per a sy=20 i sy=21 ---
@@ -112,9 +125,11 @@ static void hud_blit_columns(void) __naked {
         ld   (_s_cur_off21), hl
 #endif
 
+#ifndef PLUS_BUILD
         ; --- 2. Bucle de les 40 columnes ---
         ld   ix, #_s_hud_layout
         ld   b, #40
+#endif
     hb_col_loop$:
         ; HL = strips + tile * 24
         ld   l, 0(ix)
@@ -237,6 +252,22 @@ void hud_render_b(void) {
     if (!force && s_hud_sig[0] == sig) {
         return;
     }
+    // Only the hearts changed. Update the affected pairs of columns.
+    if (!force && s_hud_sig[0] != 0xFFFF && !((sig ^ s_hud_sig[0]) & 0xE3FF)) {
+        u8 old = (u8)((s_hud_sig[0] >> 10) & 7);
+        u8 now = g_hearts_count;
+        if (old <= 5 && now <= 5) {
+            u8 first = old < now ? old : now;
+            u8 end = old < now ? now : old;
+            for (i = first; i < end; i++) {
+                s_hud_layout[7 + 2*i] = i < now ? 7 : 0;
+                s_hud_layout[8 + 2*i] = i < now ? 8 : 0;
+            }
+            s_hud_sig[0] = sig;
+            hud_blit_columns(((u16)(end - first) << 9) | (7 + 2*first));
+            return;
+        }
+    }
     s_hud_sig[0] = sig;
     s_base_hi = 0x80;
 #else
@@ -285,7 +316,11 @@ void hud_render_b(void) {
         }
     }
 
+#ifdef PLUS_BUILD
+    hud_blit_columns(40u << 8);
+#else
     hud_blit_columns();
+#endif
 }
 
 // Banner GAME OVER (1:1 DOS): 34 files de 40 bytes sobre el backbuffer.

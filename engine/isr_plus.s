@@ -21,6 +21,7 @@
         .globl _g_plus_bg_pal12
         .globl _g_plus_hud_pal12
         .globl _g_plus_sscr
+        .globl _asic_copy_active
 
 PRI_HUD_LINE = 158
 PRI_BG_LINE  = 178
@@ -38,6 +39,7 @@ _g_plus_pri_phase:: .db 0
 _cpc_install_isr::
         di
         xor     a
+        ld      (_asic_copy_active), a
         ld      (_g_ticks), a
         ld      (_g_irq_phase), a
         ld      (_g_plus_hud_split), a
@@ -84,6 +86,14 @@ isr_phase_done:
         call    z, _mus_play
 
 isr_done:
+        ;; Both split paths unmap the ASIC before returning (and before music).
+        ;; Resume an interrupted ROM-to-ASIC transfer with the same mapping.
+        ld      a, (_asic_copy_active)
+        or      a
+        jr      z, isr_pop
+        ld      bc, #0x7FB8
+        out     (c), c
+isr_pop:
         pop     bc
         pop     hl
         pop     af

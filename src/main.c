@@ -889,6 +889,105 @@ static i16 s_ps_px, s_ps_py, s_ps_evx, s_ps_prev_feet, s_ps_curr_feet, s_ps_elev
 static u16 s_ps_prev_head, s_ps_c_mid1, s_ps_c_mid2, s_ps_feet_row, s_ps_head_row, s_ps_top_row, s_ps_col;
 static u8  s_ps_climbing, s_ps_jump, s_ps_crouch, s_ps_drop, s_ps_landed;
 
+#ifdef PLUS_BUILD
+// BC = màscara de paret (C) i desplaçament lateral (B).
+// DE conserva la fila entre consultes. La pila guarda la X candidata.
+static void plus_move_x(void) __naked {
+    __asm
+        ld hl,(_s_ps_evx)
+        ld a,h
+        or l
+        ret z
+        ld bc,#0x0b01
+        bit 7,h
+        jr z,px_right
+        ld bc,#0x0402
+px_right:
+        ld de,(_s_px8)
+        add hl,de
+        push hl
+        sra h
+        rr l
+        sra h
+        rr l
+        sra h
+        rr l
+        ld e,b
+        ld d,#0
+        add hl,de
+        srl h
+        rr l
+        srl h
+        rr l
+        srl h
+        rr l
+        ld (_s_ps_col),hl
+
+        ld de,(_s_ps_py)
+        ld a,e
+        and #15
+        ld b,a
+        sra d
+        rr e
+        sra d
+        rr e
+        sra d
+        rr e
+        sra d
+        rr e
+        inc de
+        // Peus i cap coincideixen quan (py & 15) < 3.
+        cp #3
+        jr c,px_feet
+        inc de
+px_feet:
+        call px_test
+        jr nz,px_hit
+        ld a,(_s_ps_climbing)
+        cp #2
+        jr z,px_head
+        ld a,(_s_ps_crouch)
+        or a
+        jr nz,px_move
+px_head:
+        ld a,b
+        cp #3
+        jr c,px_top
+        dec de
+        ld hl,(_s_ps_col)
+        call px_test
+        jr nz,px_hit
+px_top:
+        ld a,(_s_ps_climbing)
+        cp #2
+        jr z,px_move
+        cp #4
+        jr z,px_move
+        dec de
+        ld hl,(_s_ps_col)
+        call px_test
+        jr nz,px_hit
+px_move:
+        pop hl
+        ld (_s_px8),hl
+        ret
+px_hit:
+        pop hl
+        ld hl,#0
+        ld (_s_vx),hl
+        ret
+px_test:
+        push bc
+        push de
+        call _tile_flags
+        pop de
+        pop bc
+        and c
+        ret
+    __endasm;
+}
+#endif
+
 static void player_physics_step(i16 belt_push, u8 climbing, u8 jump, u8 crouch) {
     s_ps_climbing = climbing;
     s_ps_jump = jump;
@@ -915,6 +1014,9 @@ static void player_physics_step(i16 belt_push, u8 climbing, u8 jump, u8 crouch) 
     }
 
     // --- Moviment horitzontal i col·lisió de parets ---
+#ifdef PLUS_BUILD
+    plus_move_x();
+#else
     {
         s_ps_feet_row = (u16)((s_ps_py + 29) >> 4);
         s_ps_head_row = (u16)((s_ps_py + 16) >> 4);
@@ -949,6 +1051,7 @@ static void player_physics_step(i16 belt_push, u8 climbing, u8 jump, u8 crouch) 
             }
         }
     }
+#endif
     {
         i16 min_x = s_in_room ? (i16)(g_cam_x4 << 5) : 0;
         i16 max_x = s_in_room ? (i16)(min_x + 1152) : (i16)((s_lv.map_w_px - PW) * SUB);

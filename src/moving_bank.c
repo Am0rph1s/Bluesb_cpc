@@ -37,6 +37,7 @@ extern void b5_world_reset_tile(u8 col, u8 row);
 extern void moving_bank_push(void);
 #if LEVEL_ID == 5
 extern void mus_load_c5(void);
+extern volatile u8 g_player_choice;
 #endif
 
 static u8  s_popup_idx;
@@ -828,14 +829,19 @@ void moving_bank_update(void) {
         u8 op = tp ? tp[2] : 255;
         g_on_ice = 0;
         if (op == 40 && s_on_ground) {
-            s_concert_counter = 1;
-            s_dance_timer = 1;
-            s_vx = 0;
-            if (s_carry_kind) carry_abort();
-            mus_load_c5();
-            bc_r = 0;
-            g_belt_push = 0;
-            return;
+            i16 target_x = g_player_choice ? 816 : 768;
+            i16 px = (i16)(s_px8 >> 3);
+            if (px >= (i16)(target_x - 4) && px <= (i16)(target_x + 4)) {
+                s_px8 = (i16)(target_x * SUB);
+                s_concert_counter = 1;
+                s_dance_timer = 1;
+                s_vx = 0;
+                if (s_carry_kind) carry_abort();
+                mus_load_c5();
+                bc_r = 0;
+                g_belt_push = 0;
+                return;
+            }
         }
     }
 #endif

@@ -265,6 +265,12 @@ def build_level_pkg(level_idx=0, out_dir=None):
     if level_idx == 2:
         # L3: DOS_RESTART_X=336 -> col 20 es paret solida; centrar a col 21 (164)
         chk_px = 164
+    elif level_idx == 4:
+        # L5: DOS_RESTART_X=960 (col 60) queda dins la patrulla del gos saltador
+        # (obj 16, que gira a col 61 en detectar tt=1 a col 63 -> ex <= 481).
+        # Posar chk_px=496 (cols 62..63, sobre el pal del checkpoint a la vora
+        # dreta de la plataforma 47..63) deixa 6 px de marge segur (496-9=487 > 481).
+        chk_px = 496
     chk_py = DOS_RESTART_Y[level_idx] - (30 if level_idx == 4 else 32)
     chk_cam_x4 = max(0, min((map_w * 2) - 40, (chk_px - 80) // 4))
     chk_cam_row = max(0, min((map_h * 2) - 20, (chk_py - 80) // 8))

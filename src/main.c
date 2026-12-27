@@ -1383,7 +1383,7 @@ void main(void) {
             s_ps_py = (i16)(s_py8 >> 3);
             if (enemy_check_player_hit(s_ps_px, s_ps_py, s_mn_crouch)) {
                 if (g_hearts_count > 0) g_hearts_count--;
-                s_invuln_timer = 75; // 1:1 DOS blinking_counter = 75
+                s_invuln_timer = 45; // ~2.5s reals a 15-25fps CPC (equiv. a 75/30fps DOS)
                 sfx_play(SFX_HURT);
                 if (s_carry_kind) carry_abort();
                 if (g_hearts_count == 0) {
@@ -1444,7 +1444,7 @@ void main(void) {
                 s_drop_climb = 0;
                 s_on_ground = 1;
                 s_ground_elevator = -1;
-                s_invuln_timer = 75;
+                s_invuln_timer = 0; // 1:1 DOS level.c:264 (blinking_counter = 0 en respawn)
                 s_dazed_timer = 0;
                 s_in_room = 0;
                 s_scrolling_locked = 0;

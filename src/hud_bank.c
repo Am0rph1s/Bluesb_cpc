@@ -346,7 +346,7 @@ void acid_hurt_b(void) {
     i16 vx = (i16)bc_b;
     if (s_invuln_timer || s_dying_timer) return;
     if (g_hearts_count > 0) g_hearts_count--;
-    s_invuln_timer = 75;
+    s_invuln_timer = 45;
     sfx_play(SFX_HURT);
     if (vy) {
         s_vy = vy;

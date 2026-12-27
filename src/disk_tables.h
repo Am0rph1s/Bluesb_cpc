@@ -12,7 +12,7 @@ static const DiskFileDesc g_file_front = { 2608, 6, g_front_chs };
 
 #define CRC_FSPLASH 0xDBC8
 
-#define CRC_MUSBANK 0x6D2E
+#define CRC_MUSBANK 0xCB38
 
 #define CRC_FSELECT 0x0C41
 
@@ -21,8 +21,8 @@ static const DiskFileDesc g_file_front = { 2608, 6, g_front_chs };
 static const u8 g_jake_chs[12] = {
     0x0D,0xC6,0x0D,0xC7,0x0D,0xC8,0x0D,0xC9,0x0E,0xC1,0x0E,0xC2,
 };
-static const DiskFileDesc g_file_jake = { 2882, 6, g_jake_chs };
-#define CRC_JAKE 0x0180
+static const DiskFileDesc g_file_jake = { 2842, 6, g_jake_chs };
+#define CRC_JAKE 0xD777
 
 static const u8 g_elwood_chs[12] = {
     0x0E,0xC3,0x0E,0xC4,0x0E,0xC5,0x0E,0xC6,0x0E,0xC7,0x0E,0xC8,
@@ -52,9 +52,9 @@ static const DiskFileDesc g_file_elwood = { 2894, 6, g_elwood_chs };
 
 #define CRC_L5ENEMI 0xF196
 
-#define CRC_L5C1 0xCE21
+#define CRC_L5C1 0x67F5
 
-#define CRC_L6WORLD 0xD6C0
+#define CRC_L6WORLD 0x3533
 
 #define CRC_L6ENEMI 0x9411
 

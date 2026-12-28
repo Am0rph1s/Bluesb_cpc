@@ -109,9 +109,9 @@ def check_dsk():
     names = []
     for i in range(64):
         e = cat[i * 32:(i + 1) * 32]
-        if e[0] == 0x00:
-            nm = bytes(e[1:9]).decode("latin1").strip()
-            ex = bytes(e[9:12]).decode("latin1").strip()
+        if e[0] == 0x00 and any(e[16:32]):
+            nm = bytes(b & 0x7F for b in e[1:9]).decode("latin1").strip()
+            ex = bytes(b & 0x7F for b in e[9:12]).decode("latin1").strip()
             if nm:
                 names.append(nm + "." + ex)
     print("  cataleg: %s" % ", ".join(names) if names else "  cataleg: BUIT")
@@ -123,9 +123,9 @@ def check_dsk():
     mb_raw = None
     for i in range(64):
         e = cat[i * 32:(i + 1) * 32]
-        if e[0] == 0x00:
-            nm = bytes(e[1:9]).decode("latin1").strip()
-            ex = bytes(e[9:12]).decode("latin1").strip()
+        if e[0] == 0x00 and any(e[16:32]):
+            nm = bytes(b & 0x7F for b in e[1:9]).decode("latin1").strip()
+            ex = bytes(b & 0x7F for b in e[9:12]).decode("latin1").strip()
             if nm == "MUSBANK" and ex == "BIN":
                 mb_blocs = [b for b in e[16:32] if b]
                 m_data = bytearray()

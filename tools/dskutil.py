@@ -157,7 +157,7 @@ class DskPatcher:
             written += 1024
             bloc += 1
 
-    def add_file(self, cpm_name8, cpm_ext3, file_data_with_amsdos):
+    def add_file(self, cpm_name8, cpm_ext3, file_data_with_amsdos, hidden=False):
         """Afegeix un fitxer nou (capcalera AMSDOS inclosa) al directori i dades."""
         dir_data = bytearray(self.read_dir_sectors())
         n_blocs = (len(file_data_with_amsdos) + 1023) // 1024
@@ -192,6 +192,8 @@ class DskPatcher:
                         entry[1 + j] = c
                     for j, c in enumerate(cpm_ext3.ljust(3)[:3].upper().encode()):
                         entry[9 + j] = c
+                    if hidden:
+                        entry[10] |= 0x80
                     entry[12] = extent_idx & 0x1F
                     entry[14] = (extent_idx >> 5) & 0xFF
                     entry[15] = rec_in_this_extent
@@ -207,6 +209,24 @@ class DskPatcher:
         self.write_dir_sectors(dir_data)
         self.write_file_data(start_bloc, file_data_with_amsdos)
         return blocs
+
+    def add_raw_dir_entries(self, raw_entries):
+        """Afegeix entrades de directori de 0 blocs (p. ex. CAT art AMSDOS)."""
+        dir_data = bytearray(self.read_dir_sectors())
+        for name8, ext3 in raw_entries:
+            assert len(name8) == 8 and len(ext3) == 3
+            placed = False
+            for i in range(64):
+                if dir_data[i * 32] == 0xE5:
+                    entry = bytearray(32)
+                    entry[0] = 0
+                    entry[1:9] = name8
+                    entry[9:12] = ext3
+                    dir_data[i * 32:(i + 1) * 32] = entry
+                    placed = True
+                    break
+            assert placed, "No hi ha prou entrades de directori lliures (64 max)"
+        self.write_dir_sectors(dir_data)
 
     def save(self, path):
         with open(path, 'wb') as f:

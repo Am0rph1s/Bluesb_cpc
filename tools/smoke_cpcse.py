@@ -6,7 +6,7 @@ import subprocess
 from smoke_test import symbols
 
 ROOT = Path(__file__).resolve().parents[1]
-EMU = ROOT / "tools/CPCSyntaxError-win64-v0.22.0/cpcse.exe"
+EMU = ROOT / "tools/CPCSyntaxError-win64-v0.28.0/cpcse.exe"
 
 
 def boot(name, controls=None):

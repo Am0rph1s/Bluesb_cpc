@@ -6,7 +6,7 @@
 
 ## Regressió del mapa i de la càrrega de L1
 
-Des de l’arrel, amb `bluesb.dsk`, els símbols de la mateixa compilació i `tools/CPCSyntaxError-win64-v0.22.0/cpcse.exe`, executa `py -3 tools/smoke_cpcse.py` sense l’opció `-O` de Python. El guió fa tres arrencades independents del disc.
+Des de l’arrel, amb `bluesb.dsk`, els símbols de la mateixa compilació i `tools/CPCSyntaxError-win64-v0.28.0/cpcse.exe`, executa `py -3 tools/smoke_cpcse.py` sense l’opció `-O` de Python. El guió fa tres arrencades independents del disc.
 
 | Prova | Condició per passar |
 |---|---|

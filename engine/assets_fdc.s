@@ -13,6 +13,7 @@
         .globl MUS_HOLD          ;; _g_mus_hold del GAME (obj/fdc_hold.s,
                                  ;; generat del mapa: patro front_ext)
         .globl GBANK_ADDR        ;; _g_bank del GAME (mateix EQU)
+        .globl BOOT_SPIN         ;; _g_boot_spin del GAME (mateix EQU)
 
 ;; Mapa de RAM:
 ;;   FDC_BUF i FDC_WORK han d'estar en RAM base, no en zona bancable.
@@ -318,33 +319,15 @@ assets_ss_dec:
         jr nz, assets_ss_lp
 
 assets_ss_done:
-        ;; Parpelleig LED / etiqueta del disquet a cada sector FDC llegit (Màxim contrast Groc 0x4A <-> Negre 0x54)
-        ld      a, (NAU_FDC_BLINK)
-        bit     7, a
-        jr      nz, 3$              ;; Si bit 7 actiu (0x80), no commutar paleta (silenci visual total)
-        push    bc
-        push    af
-        ld      bc, #0x7F00
-        ld      a, #0x02            ;; Seleccionar Ink 2 (Groc / LED)
-        out     (c), a
-        ld      a, (NAU_FDC_BLINK)
-        xor     #0x01
-        ld      (NAU_FDC_BLINK), a
-        jr      z, 1$
-        ld      a, #0x4A            ;; Groc daurat brillant (LED ON)
-        out     (c), a
-        jr      2$
-1$:
-        ld      a, #0x54            ;; Negre apagat (LED OFF)
-        out     (c), a
-2$:
-        pop     af
-        pop     bc
-3$:
         ;; Restaurar la RAM base normal (0xC0) al final de la còpia del sector
         push    bc
         call    _assets_bank_restore
-        pop bc
+        pop     bc
+        ;; Animacio del disc de vinil NOMES durant el boot inicial (BOOT_SPIN != 0).
+        ;; BOOT_SPIN viu en RAM resident del Banc 0 (mai tocat per VRAM Page B!).
+        ld      a, (BOOT_SPIN)
+        or      a
+        call    nz, 0xBF90
         ;; Reactivar interrupts ara que el banc esta restaurat a 0xC0 (RAM base segura)
         ei
         ret

@@ -1,4 +1,4 @@
-"""CPCSyntaxError 0.22.0. Compare release snapshots without changing the game.
+"""CPCSyntaxError 0.28.0. Compare release snapshots without changing the game.
 
 Supported layouts: classic-sfx 72c562f (DSK or ROM), dandanator c7b5190.
 See docs/PERF_RELEASE.md. Probes and experimental Z80 instructions are applied
@@ -12,7 +12,7 @@ import subprocess
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
-EMU = ROOT / "tools/CPCSyntaxError-win64-v0.22.0/cpcse.exe"
+EMU = ROOT / "tools/CPCSyntaxError-win64-v0.28.0/cpcse.exe"
 HEX = bytes.fromhex
 CANARY = HEX("55 aa") * 8
 MODES = ("base", "tile", "ldi", "filter", "both", "tilefilter", "all", "trim", "full")

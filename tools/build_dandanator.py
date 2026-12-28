@@ -271,7 +271,7 @@ def build_game_ddn(ddn_dir, force=False, debug=False):
     check_names = (
         "_start", "_main", "_g_mus_hold", "_g_bank", "_s_lv", "_g_ticks",
         "_fdc_load_file", "_fdc_motor_off", "_mus_init", "_mus_play", "_mus_stop",
-        "_g_player_choice", "_g_map_level",
+        "_g_player_choice", "_g_map_level", "_g_boot_spin",
     )
     diffs = []
     for sym in check_names:

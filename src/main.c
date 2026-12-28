@@ -981,6 +981,7 @@ static u8 g_front_map_only; // 1 = tornar al FRONT per la transicio de mapa
 static u8 g_keep_counters; // 1 = la propera carrega conserva comptadors
 u8 g_mus_ready = 0; // 1 = player iniciat (la ISR pot sonar). 0 fins al
                     // primer mus_init: evita Play sobre C1 buit (reboot).
+u8 g_boot_spin = 1; // 1 durant el boot FDC inicial; front_run() el posa a 0 per sempre
 
 // ============================================================
 // Carregador generic de paquets de nivell (docs/LEVEL_PACKAGE.md)

@@ -28,6 +28,7 @@ extern volatile u8 g_mus_hold; // HOLD ISR (central _DATA; EQU front_ext.s:
 extern volatile u8 g_player_choice; // tria F1 (central _DATA; l'escriu el
                                     // select directe: 0=Jake, 1=Elwood)
 extern volatile u8 g_map_level; // nivell actual 0..5 (l'escriu el GAME)
+extern volatile u8 g_boot_spin; // flag del vinil de boot (central _DATA; 0 per sempre)
 
 // Resultat via static (NO en L/A directe!): veure s_fkey_pressed (main.c).
 static volatile u8 f_fkres;
@@ -515,6 +516,7 @@ void front_run(void) {
     f_load(&g_file_fmap, 0xC0, (void*)fmap_zx);
 
     fdc_motor_off();
+    g_boot_spin = 0; // Desactivar per sempre el vinil de boot (RAM resident Banc 0)
 
     zx0_decompress((const void*)fsplash_zx, (void*)0xC000);
     f_fpal(g_pal_fsplash);

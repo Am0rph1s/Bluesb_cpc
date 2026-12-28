@@ -911,15 +911,20 @@ def build_fdc_hold(force):
     syms = map_symbols(os.path.join(obj, PROGNAME + ".map"))
     addr = syms.get("_g_mus_hold", -1)
     gbank = syms.get("_g_bank", -1)
-    if addr < 0 or gbank < 0:
-        print("\n[FATAL] HOLD: _g_mus_hold/_g_bank no son al mapa resident. Enllaca GAME primer?")
+    bspin = syms.get("_g_boot_spin", -1)
+    if addr < 0 or gbank < 0 or bspin < 0:
+        print("\n[FATAL] HOLD: _g_mus_hold/_g_bank/_g_boot_spin no son al mapa resident. Enllaca GAME primer?")
         sys.exit(1)
     hold_s = os.path.join(obj, "fdc_hold.s")
     hold_txt = ("    .module fdc_hold\n"
                 "    .globl MUS_HOLD\n"
                 "    .globl GBANK_ADDR\n"
+                "    .globl BOOT_SPIN\n"
+                "    .globl _g_boot_spin\n"
                 "MUS_HOLD = 0x%04X\n"
-                "GBANK_ADDR = 0x%04X\n" % (addr, gbank))
+                "GBANK_ADDR = 0x%04X\n"
+                "BOOT_SPIN = 0x%04X\n"
+                "_g_boot_spin = 0x%04X\n" % (addr, gbank, bspin, bspin))
     if not os.path.exists(hold_s) or open(hold_s).read() != hold_txt:
         open(hold_s, "w").write(hold_txt)
     hold_rel = os.path.join(obj, "fdc_hold.rel")
@@ -984,7 +989,8 @@ def build_front(force):
     need = {"_fdc_load_file": None, "_fdc_motor_off": None,
             "_mus_play": None, "_mus_init": None, "_mus_stop": None,
             "_g_ticks": None, "_g_mus_hold": None,
-            "_g_player_choice": None, "_g_map_level": None}
+            "_g_player_choice": None, "_g_map_level": None,
+            "_g_boot_spin": None}
     for k in need:
         if k not in syms:
             print("\n[FATAL] FRONT: %s no es al mapa resident. Enllaca GAME primer?" % k)
@@ -1565,9 +1571,9 @@ def placeholder_starter_tables():
 # executar-se a 0x3000 tot i enllaçar a 0xC000, copiar la finestra sencera
 # a VRAM i saltar-hi. L'exec del firmware ha de ser 0x3000 (load addr).
 ST_LOAD = 0x3000
-ST_RUN = 0xC000   # VRAM; s_start desconnecta ROMs (RMR) abans de copiar-hi
-ST_DATA = 0xC700
-ST_WIN = 0x0800
+ST_RUN = 0x8000   # VRAM oculta; deixa 0xC000..0xFFFF lliure per a "LOADING..."
+ST_DATA = 0x8A00
+ST_WIN = 0x0B00
 
 
 def build_starter(force):
@@ -1576,7 +1582,8 @@ def build_starter(force):
     src = os.path.join(PROJ, "engine", "starter.c")
     rel = os.path.join(obj, "starter.rel")
     headers = [os.path.join(PROJ, "src", "starter_tables.h"),
-               os.path.join(PROJ, "engine", "fdc.h")]
+               os.path.join(PROJ, "engine", "fdc.h"),
+               os.path.join(PROJ, "engine", "boot_vinyl.h")]
     if force or is_stale(rel, [src] + headers):
         run([SDCC] + INCLUDES + CFLAGS + ["-c", src, "-o", rel])
         mark_fresh(rel, [src] + headers)
@@ -2073,6 +2080,57 @@ def build_level_packages(force=False):
 
 
 
+def build_cat_art_entries():
+    """Entrades de directori de 0 blocs per mostrar un missatge en color al fer CAT.
+    Nomes per a bluesb.dsk Release (tots els fitxers reals porten bit SYS).
+    Groc (PEN 1) en chunks de 2 chars; Cian (PEN 2) en chunks de 4 chars.
+    ext3 envia el cursor a TRASH_ROW=22 on el '0K' d'AMSDOS queda netejat al final."""
+    TRASH_ROW = 22  # 0x16 -> fila baixa sense provocar scroll
+    entries = []
+    # 0x0C < 0x0F -> sempre ordenada primera: CLS
+    entries.append((bytes([0x0C, 0x20, 0x20, 0x20, 0x20, 0x20, 0x20, 0x0F]),
+                    bytes([0x1F, 0x01, TRASH_ROW])))
+
+    def add_yellow(col, row, text):
+        i = 0
+        while i < len(text):
+            while i < len(text) and text[i] == " ":
+                i += 1
+            if i >= len(text):
+                break
+            ch = text[i:i + 2].ljust(2)
+            entries.append((bytes([0x0F, 1, 0x1F, col + i, row]) + ch.encode("ascii") + bytes([0x0F]),
+                            bytes([0x1F, 0x01, TRASH_ROW])))
+            i += 2
+
+    def add_cyan(col, row, text):
+        i = 0
+        while i < len(text):
+            while i < len(text) and text[i] == " ":
+                i += 1
+            if i >= len(text):
+                break
+            ch = text[i:i + 4].ljust(4)
+            entries.append((bytes([0x1F, col + i, row]) + ch.encode("ascii") + bytes([0x0F]),
+                            bytes([0x1F, 0x01, TRASH_ROW])))
+            i += 4
+
+    add_yellow(12, 4, "THE BLUES BROTHERS")
+    add_cyan(9, 6, "128K REMAKE BY Xevimet4l")
+    add_yellow(11, 9, "TYPE:")
+    add_cyan(18, 9, 'RUN"BLUESB"')
+    add_cyan(11, 12, "KEYS: CURSORS/QAKL")
+    add_cyan(10, 14, "SPACE=ACTION  P=PAUSE")
+    add_cyan(7, 16, "JOY: TWO BUTTON COMPATIBLE")
+
+    # 0x20 > 0x1F -> sempre ordenada ultima: neteja TRASH_ROW, LOCATE (1,20) + PEN 1
+    entries.append((bytes([0x20, 0x1F, 0x01, TRASH_ROW, 0x12, 0x1F, 0x01, 20]),
+                    bytes([0x0F, 0x01, 0x08])))
+    assert len(entries) <= 40, len(entries)
+    assert len(set(entries)) == len(entries), "Entrades CAT duplicades"
+    return entries
+
+
 def package(starter_path, starter_start, game_path):
     dsk_name = PROGNAME + ("_debug.dsk" if DEBUG_MODE else ".dsk")
     dsk_path = os.path.join(PROJ, dsk_name)
@@ -2083,10 +2141,11 @@ def package(starter_path, starter_start, game_path):
     create_empty_cpc_dsk(tmp_path, 40)
     dsk = DskPatcher(tmp_path)
     chs_map = {}
+    hide_files = not DEBUG_MODE
 
     def add_file(name8, ext3, payload, load_addr, exec_addr, make_table=True):
         hdr = amsdos_header(name8, ext3, 0x02, load_addr, exec_addr, len(payload))
-        blocs = dsk.add_file(name8, ext3, hdr + payload)
+        blocs = dsk.add_file(name8, ext3, hdr + payload, hidden=hide_files)
         if make_table:
             chs = []
             for b in blocs:
@@ -2108,7 +2167,7 @@ def package(starter_path, starter_start, game_path):
     for name8, ext3, path in DATA_FILES:
         data = open(path, "rb").read()
         hdr = amsdos_header(name8, ext3, 0x02, 0x0000, 0x0000, len(data))
-        blocs = dsk.add_file(name8, ext3, hdr + data)
+        blocs = dsk.add_file(name8, ext3, hdr + data, hidden=hide_files)
         chs = []
         for b in blocs:
             for (t, sid) in dsk.bloc_to_ts(b):
@@ -2154,6 +2213,9 @@ def package(starter_path, starter_start, game_path):
     if mb_blocs is not None and len(mb_blocs) > 0:
         dsk.write_file_data(mb_blocs[0], m_hdr + m_raw)
         chs_map["MUSBANK"] = (len(m_raw) + 128, len(chs_map["MUSBANK"][2]) // 2, chs_map["MUSBANK"][2], crc16_ccitt(m_raw))
+
+    if hide_files:
+        dsk.add_raw_dir_entries(build_cat_art_entries())
 
     dsk.save(tmp_path)
     # Renombrat atomic: el bluesb.dsk bo nomes apareix si el build ha acabat be.

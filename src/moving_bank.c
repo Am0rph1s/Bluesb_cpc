@@ -1234,7 +1234,94 @@ void moving_bank_update(void) {
 }
 
 #if LEVEL_ID == 4
-void moving_bank_conveyor(void) {}
+#if LEVEL_ANIM_SPAN_COUNT != 18
+#error "Actualizar contador djnz en moving_bank_conveyor L5"
+#endif
+void moving_bank_conveyor(void) __naked {
+    __asm
+        xor     a
+        ld      (_g_grate_enable), a
+        ld      a, (_bc_a)
+        cp      #2
+        ret     nc
+        ld      hl, #_s_page_conveyor_phase
+        add     a, l
+        ld      l, a
+        jr      nc, 00001$
+        inc     h
+00001$: ld      a, (_s_conveyor_phase)
+        cp      (hl)
+        ret     z
+        ld      (hl), a
+        push    ix
+        ld      hl, (_g_cam_x4)
+        srl     h
+        rr      l
+        ld      d, l
+        ld      hl, (_g_cam_x4)
+        ld      bc, #39
+        add     hl, bc
+        srl     h
+        rr      l
+        ld      e, l
+        ld      ix, #_s_level_anim_spans
+        ld      b, #18
+00002$: ld      a, 1(ix)
+        cp      d
+        jr      c, 00003$
+        ld      c, a
+        ld      a, e
+        cp      c
+        jr      c, 00003$
+        ld      l, 0(ix)
+        ld      h, #0
+        add     hl, hl
+        inc     hl
+        push    de
+        ld      de, (_g_cam_row)
+        or      a
+        sbc     hl, de
+        pop     de
+        ld      a, h
+        or      a
+        jr      nz, 00003$
+        ld      a, l
+        cp      #21
+        jr      nc, 00003$
+        push    bc
+        push    de
+        push    ix
+        ld      e, 3(ix)
+        ld      d, #0
+        ld      hl, #_s_anim_off
+        add     hl, de
+        ld      b, (hl)
+        ld      hl, #_s_anim_pos
+        add     hl, de
+        ld      a, (hl)
+        add     a, b
+        ld      e, a
+        ld      hl, #_s_anim_data
+        add     hl, de
+        ld      e, (hl)
+        ld      d, #1
+        ld      h, 0(ix)
+        ld      l, c
+        ld      a, #1
+        ld      (_g_spr_tile_stomp), a
+        call    _render_span_world
+        pop     ix
+        pop     de
+        pop     bc
+00003$: inc     ix
+        inc     ix
+        inc     ix
+        inc     ix
+        djnz    00002$
+        pop     ix
+        ret
+    __endasm;
+}
 #else
 void moving_bank_conveyor(void) {
     u8 page = (u8)bc_a;

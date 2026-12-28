@@ -780,6 +780,49 @@ static void player_physics_step(i16 belt_push, u8 climbing, u8 jump, u8 crouch) 
     s_ps_px = (i16)(s_px8 >> 3);
     s_ps_py = (i16)(s_py8 >> 3);
     s_ps_evx = (i16)(s_vx + belt_push);
+    // Cursa a terra: un pas de CRTC (4 px) sense canviar la inèrcia de s_vx.
+    // El frame d'enlairament encara és a terra: excloure'l abans de moure X.
+#if SPEED_MAX != 30 || SUB != 8
+#error "Revisar el pas horitzontal de cursa"
+#endif
+    __asm
+        ld   a, (_s_on_ground)
+        or   a
+        jr   z, run_step_done
+        ld   a, (_s_ground_elevator)
+        inc  a
+        jr   nz, run_step_done
+        ld   hl, (_g_belt_push)
+        ld   a, h
+        or   l
+        jr   nz, run_step_done
+        ld   a, (_s_ps_climbing)
+        or   a
+        jr   nz, run_step_done
+        ld   a, (_s_ps_jump)
+        or   a
+        jr   nz, run_step_done
+        ld   a, (_s_ps_crouch)
+        or   a
+        jr   nz, run_step_done
+        ld   a, (_g_on_ice)
+        or   a
+        jr   nz, run_step_done
+        ; Sense cinta, la velocitat cap en un byte amb signe.
+        ld   a, (_s_ps_evx)
+        cp   #30
+        jr   nz, run_step_left
+        ld   a, #32
+        jr   run_step_store
+run_step_left:
+        cp   #0xE2
+        jr   nz, run_step_done
+        ld   a, #0xE0
+run_step_store:
+        ld   (_s_ps_evx), a
+run_step_done:
+    __endasm;
+
 
     if (s_carry_kind == 1 && s_carry_state) {
         i16 cx = (i16)(s_carry_x >> 3);

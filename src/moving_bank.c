@@ -569,34 +569,43 @@ sc_next$:
     __endasm;
 #elif LEVEL_ELEVATOR_COUNT == 0 && LEVEL_PRESS_COUNT > 0
     MovingElevator* e = &g_mag_elevators[MAG_ELEVATOR_COUNT];
+    u8 bc = ((u8)g_cam_row < 25) ? 200 : (u8)((u8)(g_cam_x4 >> 1) - 9);
     for (i = 0; i < LEVEL_PRESS_COUNT; i++, e++) {
         u8 row, col;
         e->delta_y = 0;
+        if ((u8)(e->map_col - bc) >= 38) {
+            e->direction = -1;
+            if (e->y <= 544) { e->y = 544; e->wait = 0; continue; }
+            e->wait = 40;
+        }
         if (e->wait < 40) { e->wait++; continue; }
         row = (u8)(e->y >> 4);
         col = e->map_col;
         if (e->direction < 0) {
-            if (row >= 4 && b5_tile_type(col, (u8)(row - 4)) == 10) {
+            if (b5_tile_type(col, (u8)(row - 4)) == 10) {
                 e->direction = 1; e->wait = 1;
             }
             e->delta_y = -2;
-            if ((((u8)e->y - 8) & 15) == 0 && row >= 1) {
-                u8 tr = (u8)(row - 1);
-                u16 base = ((u16)tr << 7) + col;
-                b5_press_put(col, tr, MAP_PTR[base + 1]);
-                b5_press_put((u8)(col - 1), tr, MAP_PTR[base + 2]);
-            }
         } else {
             if (b5_tile_type(col, (u8)(row + 2)) == 10) {
                 e->direction = -1; e->wait = 1; continue;
             }
             e->delta_y = 4;
-            if ((((u8)e->y - 8) & 15) == 0 && row >= 2) {
-                u8 tr = (u8)(row - 1);
-                u16 src = ((u16)(row - 2) << 7) + col;
-                b5_press_put(col, tr, MAP_PTR[src]);
-                b5_press_put((u8)(col - 1), tr, MAP_PTR[src - 1]);
+        }
+        if (((u8)e->y & 15) == 8) {
+            u8 tr = (u8)(row - 1);
+            u16 idx = ((u16)tr << 7) + col;
+            u8 t0, t1;
+            if (e->delta_y < 0) {
+                t0 = MAP_PTR[idx + 1];
+                t1 = MAP_PTR[idx + 2];
+            } else {
+                idx -= 128;
+                t0 = MAP_PTR[idx];
+                t1 = MAP_PTR[idx - 1];
             }
+            b5_press_put(col, tr, t0);
+            b5_press_put((u8)(col - 1), tr, t1);
         }
         e->y = (i16)(e->y + e->delta_y);
     }
@@ -923,13 +932,13 @@ void moving_bank_update(void) {
                     if (b5_tile_type(col, cr) >= 11 ||
                         (cr > 0 && b5_tile_type(col, (u8)(cr - 1)) >= 11)) {
                         s_vy = -16;
+                    } else if (b5_solid_ceil(col, cr)) {
+                        s_vy = 0;
                     } else if (b5_tile_type(col, (u8)(cr + 1)) >= 11) {
                         s_vy = 0;
                         s_py8 = (i16)((((cr + 1) << 4) - 8) * SUB);
-                    } else if (!b5_solid_ceil(col, cr)) {
-                        s_vy = 8;
                     } else {
-                        s_vy = 0;
+                        s_vy = 8;
                     }
                 } else if (crouch) {
                     s_vy = 16;

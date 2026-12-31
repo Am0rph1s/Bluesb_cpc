@@ -213,7 +213,7 @@ def main():
             bad += 0 if check(base, "walk A") else 1
             if vx != 0:      # els estatics (vx=0) sempre juguen la mateixa cela
                 bad += 0 if check(base + 1, "walk B") else 1
-            pose_cell = aim if kind == 4 else (throw if kind in (17, 21, 23) else None)
+            pose_cell = aim if kind in (4, 31) else (throw if kind in (17, 21, 23) else None)
             if pose_cell is not None:
                 bad += 0 if check(pose_cell, "pose") else 1
             print("    t%-2d kind %-2d  %s" % (t, kind, "  ".join(owners)))

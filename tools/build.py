@@ -2325,8 +2325,12 @@ def main():
     check_build_inputs()
     force = "-f" in sys.argv or "--force" in sys.argv
     DEBUG_MODE = "--debug" in sys.argv
-    if DEBUG_MODE and "-DDEBUG_LEVEL_SELECT" not in CFLAGS:
-        CFLAGS.append("-DDEBUG_LEVEL_SELECT")
+    if DEBUG_MODE:
+        if "-DDEBUG_LEVEL_SELECT" not in CFLAGS:
+            CFLAGS.append("-DDEBUG_LEVEL_SELECT")
+        # Debug _CODE arriba a ~0x3857 (+96 B per tecles 1..6);
+        # desplacem _DATA nomes en Debug a 0x3858 (acaba <= 0x3D80).
+        LINKARGS[LINKARGS.index("0x3820")] = "0x3858"
     os.makedirs(os.path.join(PROJ, "obj"), exist_ok=True)
     mode_file = os.path.join(PROJ, "obj", "build_mode.txt")
     want_mode = "debug" if DEBUG_MODE else "release"

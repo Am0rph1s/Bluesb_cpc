@@ -259,7 +259,10 @@ def build_game_ddn(ddn_dir, force=False, debug=False):
         objs.append(os.path.join(obj, eq))
 
     ihx = os.path.join(ddn_dir, "bluesb_ddn.ihx")
-    build.run([build.SDCC] + build.LINKARGS + objs + ["-o", ihx])
+    linkargs = list(build.LINKARGS)
+    if debug and "0x3820" in linkargs:
+        linkargs[linkargs.index("0x3820")] = "0x3858"
+    build.run([build.SDCC] + linkargs + objs + ["-o", ihx])
     map_path = os.path.join(ddn_dir, "bluesb_ddn.map")
     bin_path = os.path.join(ddn_dir, "GAME_DDN.BIN")
     mlen = build.image_length(map_path, 0x0100)

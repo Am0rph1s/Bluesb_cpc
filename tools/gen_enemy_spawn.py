@@ -38,8 +38,8 @@ MAX_OBJECTS = 41
 # type DOS -> (kind CPC, vx, base_cell, aim_cell, throw_cell)
 # L2 ENT (vegeu tools/gen_enemy2_frames.py per a les celes)
 SPAWN_TYPES_L2 = {
-    11: (18, 24, 0, 2, 2),    # científic walker (op1 / 1:1 DOS object_func_op1): walk 0/1
-    12: (18, 24, 2, 4, 4),    # treballador walker (op1): walk 2/3
+    11: (31, 24, 0, 0, 0),    # científic walker (op1 / 1:1 DOS object_func_op1): walk 0/1
+    12: (31, 24, 2, 2, 2),    # treballador walker (op1): walk 2/3
     13: (21, 32, 4, 6, 6),    # llançador (op7): walk 4/5, llançament 6
     14: (17, 20, 7, 9, 9),    # treballador llançador (op10): walk 7/8, llançament 9
     21: (17, 20, 10, 12, 12), # llançador (op10): walk 10/11, llançament 12
@@ -57,7 +57,7 @@ SPAWN_TYPES_L2 = {
 #   0,1,2 t3 | 3,4,5 t4 | 6,7 t6 | 8,9,10 t23 | 11,12 t5 | 13 projectils
 #   14 coet de la bazuka | 15 bola del presidiari
 SPAWN_TYPES_L3 = {
-    3: (18, 24, 0, 2, 2),      # guardia amb escut (op2): walk 0/1
+    3: (31, 24, 0, 2, 2),      # guardia amb escut (op1): walk 0/1, atac 2
     4: (4, 24, 3, 5, 5),       # policia (op3): walk 3/4, tret 5
     5: (26, 0, 11, 12, 12),    # bazuka (op4): estatic, 11/12, coet cell 14
     6: (24, 24, 6, 7, 7),      # rata (op1): walk 6/7
@@ -67,8 +67,8 @@ SPAWN_TYPES_L3 = {
 # L4 EGOU (vegeu tools/gen_enemy4_frames.py per a les celes)
 # Les celes aim/throw han de caure dins de les 16 celes d'ENEMI4.BIN.
 SPAWN_TYPES_L4 = {
-    25: (18, 24, 0, 1, 1),    # policia L4 (objtype 2 -> op1: patrulla walk 0/1)
-    26: (9,  16, 4, 5, 5),    # peix gran / monstre mari L4 (op5: neda 4/5)
+    25: (31, 24, 0, 1, 1),    # policia L4 (objtype 2 -> op1: patrulla walk 0/1)
+    26: (10, 16, 4, 5, 5),    # peix gran / monstre mari L4 (op5: neda diagonal 4/5)
     27: (28, 32, 6, 7, 7),    # rata gran L4 (op12: walker saltador rapid walk 6/7)
     28: (18, 24, 2, 3, 3),    # patruller L4 (op0: walk 2/3)
     29: (29, 32, 8, 9, 9),    # rata petita L4 (op12: walker saltador rapid walk 8/9)
@@ -115,13 +115,13 @@ def generate(level_idx, out_path):
             (232, 64, 19, 24, 5, 14, 15),
             (512, 48, 19, 24, 5, 14, 15),
             (808, 64, 19, 24, 5, 14, 15),
-            (352, 320, 18, 24, 7, 14, 15),
-            (496, 320, 18, 24, 7, 14, 15),
+            (352, 320, 31, 24, 7, 7, 15),
+            (496, 320, 31, 24, 7, 7, 15),
             (72, 592, 17, 20, 9, 14, 15),
-            (432, 960, 20, 24, 11, 14, 15),
-            (624, 768, 20, 24, 11, 14, 15),
-            (72, 464, 20, 24, 11, 14, 15),
-            (584, 720, 20, 24, 11, 14, 15),
+            (432, 960, 31, 24, 11, 11, 15),
+            (624, 768, 31, 24, 11, 11, 15),
+            (72, 464, 31, 24, 11, 11, 15),
+            (584, 720, 31, 24, 11, 11, 15),
             (816, 768, 23, 0, 9, 15, 15),
         ]
         lines = [
@@ -201,7 +201,7 @@ def generate(level_idx, out_path):
         map_rows = list(rows)
         selection_drops = {3, 15, 25, 26}
         rows = [r for r in rows if r[0] not in selection_drops]
-        rows.sort(key=lambda r: (r[4] in (8, 9), r[0]))
+        rows.sort(key=lambda r: (r[4] in (8, 9, 10), r[0]))
         dropped_rooms = [r for r in all_rows if r not in map_rows]
         dropped_limit = [r for r in map_rows if r[0] in selection_drops]
         print("  L4: %d enemics DOS, %d dins el mapa; ENEMY_N=%d" %

@@ -731,11 +731,17 @@ def build_level_pkg(level_idx=0, out_dir=None):
         return False
 
     restore = []
+    seen = set()
     for r in range(map_h):
         for c in range(map_w):
             t = map_c[(r << 7) + c]
             if is_restorable(t) and not (c == inst_col and r == inst_row):
-                restore.append((c, r, t))
+                if (c, r) not in seen:
+                    restore.append((c, r, t))
+                    seen.add((c, r))
+                if trig_c[t * 5 + 0] in (8, 9) and r > 0 and (c, r - 1) not in seen:
+                    restore.append((c, r - 1, map_c[((r - 1) << 7) + c]))
+                    seen.add((c, r - 1))
     blob = struct.pack("<H", len(restore))
     blob += b"".join(bytes((c, r, t)) for c, r, t in restore)
     restore_path = os.path.join(PROJ, "assets", "bbdata", "RESTORE%d.BIN" % level_idx)
@@ -744,7 +750,16 @@ def build_level_pkg(level_idx=0, out_dir=None):
     print("  RESTORE%d.BIN: %d posicions restaurables (%d bytes)"
           % (level_idx, len(restore), len(blob)))
 
-    room_restore = [(off, t) for off, t in enumerate(rooms_c) if is_restorable(t)]
+    room_restore = []
+    rseen = set()
+    for off, t in enumerate(rooms_c):
+        if is_restorable(t):
+            if off not in rseen:
+                room_restore.append((off, t))
+                rseen.add(off)
+            if trig_c[t * 5 + 0] in (8, 9) and off >= 20 and (off - 20) not in rseen:
+                room_restore.append((off - 20, rooms_c[off - 20]))
+                rseen.add(off - 20)
     rblob = struct.pack("<H", len(room_restore))
     rblob += b"".join(struct.pack("<HB", off, t) for off, t in room_restore)
     rrestore_path = os.path.join(PROJ, "assets", "bbdata", "ROOMRESTORE%d.BIN" % level_idx)

@@ -179,18 +179,12 @@ hc_full$:
     ld      b, #8
 hc_c8_loop$:
     push    bc
-    call    hc_copy40$
-    call    hc_copy40$
+    ld      bc, #80
+    ldir
     ld      bc, #0x7B0          ;; seguent bloc (0x800 - 80)
     call    hc_advance$
     pop     bc
     djnz    hc_c8_loop$
-    ret
-
-hc_copy40$:
-    .rept 40
-    ldi
-    .endm
     ret
 
 ;; Pinta 4 bytes negres a cada extrem nou, inclos si dx es 1.
@@ -1021,4 +1015,210 @@ cache_found:
     add a,#0x4c
     ld d,a
     ld e,#0
+    ret
+
+    .globl _g_en_y, _g_en_dx, _g_en_nx
+
+;; ============================================================
+;; void en2_op1(Enemy* e, u16 max_vx)   [sdcccall(1): HL=e, DE=max_vx]
+;; 1:1 DOS object_func_op1 (objects.c:16-41) + inèrcia (level.c:1724-1757).
+;;   e->shoot_timer (+9): (i8)vx (-max_vx..+max_vx, pas +-4/frame)
+;;   e->on_ground   (+7): bit 1 = special_anim==2 (escut/atac)
+;;   Actualitza g_en_dx i g_en_nx. Preserva IX.
+;; ============================================================
+_en2_op1::
+    push    ix
+    push    hl
+    pop     ix                  ;; IX = Enemy* e
+    ld      b, e                ;; B = max_vx (20 o 24)
+
+    res     1, 7(ix)            ;; e->on_ground &= 1
+
+    ;; dx = g_en_jake_x - e->x
+    ld      hl, (_g_en_jake_x)
+    ld      e, 0(ix)
+    ld      d, 1(ix)
+    or      a
+    sbc     hl, de              ;; HL = dx (signed 16-bit)
+    ld      c, h                ;; C bit 7 = signe de dx
+
+    ;; (u16)(dx + 12) < 25
+    ld      de, #12
+    add     hl, de
+    ld      a, h
+    or      a
+    jr      nz, op1_vel$
+    ld      a, l
+    cp      #25
+    jr      nc, op1_vel$
+
+    ;; dy = g_en_jake_y - g_en_y
+    ld      hl, (_g_en_jake_y)
+    ld      de, (_g_en_y)
+    or      a
+    sbc     hl, de              ;; HL = dy (signed 16-bit)
+
+    ;; dy <= 10  <=>  (10 - dy) >= 0
+    ex      de, hl              ;; DE = dy
+    ld      hl, #10
+    or      a
+    sbc     hl, de
+    bit     7, h
+    jr      nz, op1_vel$
+
+    ;; dy > -20  <=>  (dy + 19) >= 0
+    ld      hl, #19
+    add     hl, de
+    bit     7, h
+    jr      nz, op1_chk50$
+    set     1, 7(ix)            ;; special_anim = 2, tvx = 0
+    jr      op1_vel$
+
+op1_chk50$:
+    ;; dy < -50  <=>  (dy + 50) < 0
+    ld      hl, #50
+    add     hl, de
+    bit     7, h
+    jr      z, op1_vel$
+
+    ;; gira cap a en Jake (dx < 0 -> -1, dx >= 0 -> +1)
+    ld      a, #1
+    bit     7, c
+    jr      z, op1_setdir$
+    ld      a, #0xFF
+op1_setdir$:
+    ld      4(ix), a            ;; e->dir
+
+op1_vel$:
+    ;; tvx = (e->on_ground & 2) ? 0 : ((e->dir > 0) ? max_vx : -max_vx)
+    xor     a
+    bit     1, 7(ix)
+    jr      nz, op1_have_tvx$
+    ld      a, b
+    bit     7, 4(ix)
+    jr      z, op1_have_tvx$
+    neg
+op1_have_tvx$:
+    ld      c, a                ;; C = tvx (-24..+24)
+    ld      a, 9(ix)            ;; A = vx  (-24..+24)
+    sub     c                   ;; |vx - tvx| <= 48, sense overflow
+    jr      z, op1_vx_done$
+    ld      a, 9(ix)            ;; LD no altera flags!
+    jp      m, op1_vx_inc$
+    sub     #4
+    jr      op1_vx_store$
+op1_vx_inc$:
+    add     a, #4
+op1_vx_store$:
+    ld      9(ix), a
+op1_vx_done$:
+    ld      a, 9(ix)
+    sra     a
+    sra     a
+    sra     a                   ;; vx >> 3
+    ld      l, a
+    rlca
+    sbc     a, a
+    ld      h, a                ;; HL = (i16)(vx >> 3) = g_en_dx
+    ld      (_g_en_dx), hl
+    ld      e, 0(ix)
+    ld      d, 1(ix)
+    add     hl, de              ;; HL = e->x + g_en_dx = g_en_nx
+    ld      (_g_en_nx), hl
+    pop     ix
+    ret
+
+    .globl _s_enemies, _s_cache_who, _s_cache_next, _g_enemy_decomp_cnt, _s_bg_owner
+
+;; ============================================================
+;; void en2_init(void)   [Z80 ASM, replaces ~250 B C -> ~65 B]
+;; ============================================================
+_en2_init::
+    ld      hl, #_s_cache_who
+    ld      b, #6
+    ld      a, #0xFF
+1$:
+    ld      (hl), a
+    inc     hl
+    djnz    1$
+    xor     a
+    ld      (_s_cache_next), a
+    ld      (_g_enemy_decomp_cnt), a
+    ld      (_s_proj + 13), a   ;; s_proj.cooldown = 0
+
+    ld      hl, #0x4B14         ;; s_spawn (26 x 9B)
+    ld      de, #_s_enemies     ;; s_enemies (26 x 13B)
+    ld      a, #26
+2$:
+    push    af
+    ld      bc, #4
+    ldir                        ;; x(2B)+y8(2B); HL=&sp->kind, DE=&e->dir
+    ld      c, (hl)             ;; C = sp->kind
+    inc     hl
+    ld      a, (hl)             ;; A = sp->vx
+    or      a
+    ld      a, #1
+    jr      nz, 3$
+    ld      a, #0xFF
+3$:
+    ld      (de), a             ;; e->dir
+    inc     de
+    xor     a
+    ld      (de), a             ;; e->vy lo = 0
+    inc     de
+    ld      (de), a             ;; e->vy hi = 0
+    inc     de
+    ld      a, c                ;; sp->kind
+    cp      #8
+    jr      z, 4$
+    cp      #19
+    ld      a, #0
+    jr      nz, 5$
+4$:
+    ld      a, #1
+5$:
+    ld      (de), a             ;; e->on_ground = (kind==8 || kind==19) ? 1 : 0
+    inc     de
+    xor     a
+    ld      (de), a             ;; e->tick = 0
+    inc     de
+    ld      (de), a             ;; e->shoot_timer = 0
+    inc     de
+    ld      (de), a             ;; e->dead = 0
+    inc     de
+    inc     de                  ;; skip slot[0]
+    inc     de                  ;; skip slot[1] -> DE at next Enemy (+13)
+    ld      bc, #4
+    add     hl, bc              ;; HL at next Spawn (+9)
+    pop     af
+    dec     a
+    jr      nz, 2$
+    ;; fall through into _en2_room_exit
+
+;; ============================================================
+;; void en2_room_exit(void)   [Z80 ASM, replaces 71 B C -> ~33 B]
+;; ============================================================
+_en2_room_exit::
+    ld      hl, #_s_bg_owner
+    ld      b, #6
+    ld      a, #0xFF
+1$:
+    ld      (hl), a
+    inc     hl
+    djnz    1$
+
+    ld      hl, #_s_enemies + 11
+    ld      de, #12
+    ld      b, #26
+2$:
+    ld      (hl), a             ;; e->slot[0] = -1
+    inc     hl
+    ld      (hl), a             ;; e->slot[1] = -1
+    add     hl, de              ;; +1 +12 = +13 -> next e->slot[0]
+    djnz    2$
+
+    xor     a
+    ld      (_s_proj + 17), a   ;; drawn_row_count[0] = 0
+    ld      (_s_proj + 18), a   ;; drawn_row_count[1] = 0
+    ld      (_s_proj + 9), a    ;; kind = 0
     ret

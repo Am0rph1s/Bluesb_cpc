@@ -707,38 +707,29 @@ _sprite_restore_carry::
 
     dec     c
     jr      nz, umbr_rst_start
-
-    ;; Ballon restore: 28 linies, 4 bytes
-    call    carry_calc_first
-    ld      hl, (s_bg_read_ptr)
-    ld      b, #28
-bloon_rst_line_loop:
-    push    bc
-    push    de
-    ldi
-    ldi
-    ldi
-    ldi
-    pop     de
-    call    sprite_step_de
-    pop     bc
-    djnz    bloon_rst_line_loop
-    ret
-
+    ld      bc, #0x1C04         ;; B = 28 linies, C = 4 bytes (globus)
+    jr      carry_rst_run
 umbr_rst_start:
-    ;; Umbrella restore: 32 linies, 10 bytes
+    ld      bc, #0x200A         ;; B = 32 linies, C = 10 bytes (paraigua)
+carry_rst_run:
+    push    bc
     call    carry_calc_first
+    pop     bc
     ld      hl, (s_bg_read_ptr)
-    ld      b, #32
-umbr_rst_line_loop:
+carry_rst_line:
     push    bc
     push    de
-    ld      bc, #10
-    ldir
+    ld      b, c
+1$:
+    ld      a, (hl)
+    inc     hl
+    ld      (de), a
+    call    sprite_inc_de_ring
+    djnz    1$
     pop     de
     call    sprite_step_de
     pop     bc
-    djnz    umbr_rst_line_loop
+    djnz    carry_rst_line
     ret
 
 
@@ -806,33 +797,8 @@ _sprite_blit_balloon::
     ld      hl, #0x7AA0         ;; BALLOON_SPRITE_FRAME al Banc 7 (0x7A20+128)
     ld      a, #28              ;; 28 linies
     ld      (s_line_cnt), a
-
-bloon_blit_line:
-    push    de
-
-    .rept 4
-    ld      a, (de)             ;; llegeix fons net
-    ld      (bc), a             ;; desa a buffer de fons
-    inc     bc
-    and     (hl)                ;; aplica inv_mask
-    inc     hl
-    or      (hl)                ;; aplica img_masked
-    inc     hl
-    ld      (de), a             ;; escriu a VRAM
-    inc     de
-    .endm
-
-    pop     de
-    call    sprite_step_de
-
-    ld      a, (s_line_cnt)
-    dec     a
-    ld      (s_line_cnt), a
-    jr      nz, bloon_blit_line
-
-    pop     af
-    call    _bank_restore
-    ret
+    ld      a, #4               ;; 4 bytes/linia
+    jr      carry_blit_run
 
 
 ;; ============================================================
@@ -891,11 +857,14 @@ _sprite_blit_umbrella::
     ld      hl, #0x7B80         ;; UMBRELLA_FRAME al Banc 7 (0x7A20+128+224)
     ld      a, #32              ;; 32 linies
     ld      (s_line_cnt), a
+    ld      a, #10              ;; 10 bytes/linia
 
-umbr_blit_line:
+carry_blit_run:
+    ld      (s_cur_y), a        ;; reutilitzat com a amplada (bytes/linia)
+carry_blit_line:
     push    de
 
-    ld      a, #10
+    ld      a, (s_cur_y)
     ld      (s_byte_cnt), a
 1$:
     ld      a, (de)             ;; llegeix fons net
@@ -906,7 +875,7 @@ umbr_blit_line:
     or      (hl)                ;; aplica img_masked
     inc     hl
     ld      (de), a             ;; escriu a VRAM
-    inc     de
+    call    sprite_inc_de_ring
     ld      a, (s_byte_cnt)
     dec     a
     ld      (s_byte_cnt), a
@@ -918,7 +887,7 @@ umbr_blit_line:
     ld      a, (s_line_cnt)
     dec     a
     ld      (s_line_cnt), a
-    jr      nz, umbr_blit_line
+    jr      nz, carry_blit_line
 
     pop     af
     call    _bank_restore

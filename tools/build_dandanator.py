@@ -68,15 +68,13 @@ class FlashPacker:
         return self.entries[name]
 
 
-def build_ddn_loader(ddn_dir, force=False):
+def build_ddn_loader(ddn_dir):
     """Compila+enllaca engine/assets_ddn.s + obj/fdc.rel + obj/fdc_hold.rel
     a 0x8000 (mida <= 785 B, paddejat a 785 B per paritat amb g_len_fdc)."""
     obj = os.path.join(PROJ, "obj")
     src = os.path.join(PROJ, "engine", "assets_ddn.s")
     rel = os.path.join(ddn_dir, "assets_ddn.rel")
-    if force or build.is_stale(rel, [src]):
-        build.run([build.SDASZ80, "-plosgff", rel, src])
-        build.mark_fresh(rel, [src])
+    build.run([build.SDASZ80, "-plosgff", rel, src])
 
     fdc_rel = os.path.join(obj, "fdc.rel")
     hold_rel = os.path.join(obj, "fdc_hold.rel")
@@ -192,7 +190,7 @@ def gen_ddn_front_tables(entries, front_chs_lens):
     return "\n".join(lines) + "\n"
 
 
-def build_front_ddn(ddn_dir, front_ext_s, force=False):
+def build_front_ddn(ddn_dir, front_ext_s):
     """Compila+enllaca engine/front.c amb DANDANATOR_BUILD -> FRONT_DDN.BIN."""
     obj = os.path.join(PROJ, "obj")
     src = os.path.join(PROJ, build.FRONT_C_SOURCE)
@@ -201,10 +199,8 @@ def build_front_ddn(ddn_dir, front_ext_s, force=False):
             os.path.join(PROJ, "engine", "fdc.h"),
             os.path.join(PROJ, "engine", "front.h"),
             os.path.join(ddn_dir, "ddn_front_tables.h")]
-    if force or build.is_stale(rel, [src] + hdrs):
-        build.run([build.SDCC, "-DDANDANATOR_BUILD", "-I" + ddn_dir] +
-                  build.INCLUDES + build.CFLAGS + ["-c", src, "-o", rel])
-        build.mark_fresh(rel, [src] + hdrs)
+    build.run([build.SDCC, "-DDANDANATOR_BUILD", "-I" + ddn_dir] +
+              build.INCLUDES + build.CFLAGS + ["-c", src, "-o", rel], hdrs)
 
     fext_rel = os.path.join(ddn_dir, "ddn_front_ext.rel")
     build.run([build.SDASZ80, "-plosgff", fext_rel, front_ext_s])
@@ -230,7 +226,7 @@ def build_front_ddn(ddn_dir, front_ext_s, force=False):
     return raw
 
 
-def build_game_ddn(ddn_dir, force=False, debug=False):
+def build_game_ddn(ddn_dir, debug=False):
     """Compila src/main.c amb -DDANDANATOR_BUILD i enllaca GAME_DDN.BIN
     reutilitzant els altres .rel d'obj/."""
     obj = os.path.join(PROJ, "obj")
@@ -248,10 +244,8 @@ def build_game_ddn(ddn_dir, force=False, debug=False):
             hdrs = [os.path.join(PROJ, h) for h in build.C_HEADERS["src/main.c"]
                     if h != "src/disk_tables.h"] + [os.path.join(ddn_dir, "ddn_disk_tables.h")]
             extra_defs = ["-DDANDANATOR_BUILD"] + (["-DDEBUG_LEVEL_SELECT"] if debug else [])
-            if force or build.is_stale(rel, [src] + hdrs):
-                build.run([build.SDCC] + extra_defs + ["-I" + ddn_dir] +
-                          build.INCLUDES + build.CFLAGS + ["-c", src, "-o", rel])
-                build.mark_fresh(rel, [src] + hdrs)
+            build.run([build.SDCC] + extra_defs + ["-I" + ddn_dir] +
+                      build.INCLUDES + build.CFLAGS + ["-c", src, "-o", rel], hdrs)
             objs.append(rel)
         else:
             objs.append(os.path.join(obj, os.path.splitext(os.path.basename(rel_src))[0] + ".rel"))
@@ -340,11 +334,12 @@ def build_slot0_boot(ddn_dir, game_start, hold_addr, entries):
 
     # Pass 1: ddn_tramp (no depen de DDN_TRAMP_LEN)
     equ_s = write_boot_equ(ddn_dir, 0, game_start, hold_addr, entries)
-    build.run([build.SDASZ80, "-plosgff", equ_rel, equ_s])
+    tramp_equ = os.path.join(ddn_dir, "ddn_tramp_equ.rel")
+    build.run([build.SDASZ80, "-plosgff", tramp_equ, equ_s])
     build.run([build.SDASZ80, "-plosgff", tramp_rel, tramp_src])
     tramp_ihx = os.path.join(ddn_dir, "ddn_tramp.ihx")
     build.run([build.SDCC, "-mz80", "--no-std-crt0", "--code-loc", "0xB000",
-               "--data-loc", "0xBFF0", tramp_rel, equ_rel, "-o", tramp_ihx])
+               "--data-loc", "0xBFF0", tramp_rel, tramp_equ, "-o", tramp_ihx])
     tramp_map = os.path.join(ddn_dir, "ddn_tramp.map")
     tramp_bin_path = os.path.join(ddn_dir, "ddn_tramp.bin")
     cs, cl = build.map_area(tramp_map, "CODE")
@@ -395,7 +390,7 @@ def check_fdfdfd_guards(bins):
         print("GUARD 0xFDFDFD %-14s: %d / %d OK" % (label, cnt, expected_max))
 
 
-def build_all(force=False, debug=False):
+def build_all(debug=False):
     ddn_dir = os.path.join(PROJ, "obj", "dandanator")
     os.makedirs(ddn_dir, exist_ok=True)
     obj = os.path.join(PROJ, "obj")
@@ -435,7 +430,7 @@ def build_all(force=False, debug=False):
     packer.add("MUSBANK", musbank_bytes)
 
     # 3. DDN_LOADER.BIN (mida fixa 785 B)
-    loader_bytes = build_ddn_loader(ddn_dir, force=force)
+    loader_bytes = build_ddn_loader(ddn_dir)
     packer.add("FDC", loader_bytes)
 
     # 4. FRONT_DDN.BIN (usa ddn_front_tables + symbols residents; no depen de GAME posicio)
@@ -445,7 +440,7 @@ def build_all(force=False, debug=False):
         open(fhdr_path, "w").write(fhdr_txt)
     dsk_syms = build.map_symbols(os.path.join(obj, build.PROGNAME + ".map"))
     fext_s = write_front_ext_for_ddn(ddn_dir, dsk_syms)
-    front_bytes = build_front_ddn(ddn_dir, fext_s, force=force)
+    front_bytes = build_front_ddn(ddn_dir, fext_s)
     packer.add("FRONT", front_bytes)
 
     # 5. GAME_DDN.BIN (usa ddn_disk_tables amb padding == disk_tables -> 0 deriva vs bluesb.map!)
@@ -453,7 +448,7 @@ def build_all(force=False, debug=False):
     dhdr_path = os.path.join(ddn_dir, "ddn_disk_tables.h")
     if not os.path.exists(dhdr_path) or open(dhdr_path).read() != dhdr_txt:
         open(dhdr_path, "w").write(dhdr_txt)
-    game_bytes, ddn_syms = build_game_ddn(ddn_dir, force=force, debug=debug)
+    game_bytes, ddn_syms = build_game_ddn(ddn_dir, debug=debug)
     packer.add("GAME", game_bytes)
 
     # 6. Slot 0 boot + trampoli
@@ -491,9 +486,8 @@ def build_all(force=False, debug=False):
 
 
 def main():
-    force = "-f" in sys.argv or "--force" in sys.argv
-    debug = "--debug" in sys.argv
-    build_all(force=force, debug=debug)
+    build.cache.begin("-f" in sys.argv or "--force" in sys.argv)
+    build_all(debug="--debug" in sys.argv)
 
 
 if __name__ == "__main__":

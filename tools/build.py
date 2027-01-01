@@ -9,8 +9,7 @@ import os
 import sys
 import re
 import shutil
-import json
-import hashlib
+import time
 import subprocess
 import struct
 
@@ -18,6 +17,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 PROJ = os.path.dirname(HERE)
 sys.path.insert(0, HERE)
 
+import build_cache as cache  # noqa: E402
 from ihx2bin import convert_ihx          # noqa: E402
 from dskutil import DskPatcher, create_empty_cpc_dsk, amsdos_header  # noqa: E402
 
@@ -71,11 +71,11 @@ C_SOURCES = [
 GAME_LINK_SKIP = {"engine/fdc.c", "engine/assets_fdc.s"}
 C_HEADERS = {
     "engine/fdc.c": ["engine/fdc.h", "engine/cpctelera.h"],
-    "src/render.c": ["engine/cpctelera.h", "engine/bank.h", "src/moving.h", "src/sprite.h", "src/hud_pkg.h"],
-    "src/moving.c": ["engine/cpctelera.h", "engine/bank.h", "src/moving.h", "src/sprite.h", "engine/fdc.h", "src/level_pkg.h"],
+    "src/render.c": ["engine/cpctelera.h", "engine/bank.h", "src/moving.h"],
+    "src/moving.c": ["engine/cpctelera.h", "engine/bank.h", "src/moving.h", "src/sprite.h", "engine/fdc.h", "src/level_params.h"],
     "src/main.c": ["engine/cpctelera.h", "engine/fdc.h", "engine/front.h", "engine/mus.h", "src/disk_tables.h",
                    "src/sprite.h", "src/moving.h", "src/player_frames.h",
-                   "engine/stack_canary.h", "src/crt_addrs.h", "src/level_pkg.h", "src/level_params.h"],
+                   "engine/stack_canary.h", "src/crt_addrs.h", "engine/bank.h", "src/enemy.h", "src/level_params.h"],
 }
 
 PROGNAME = "bluesb"
@@ -88,14 +88,12 @@ DSKNAME8 = "BLUESB"
 # fins 0x8000 (pool de fons inclos). ENEMI.BIN = frames + imatge codi.
 ENEMY_BASE = 0x5A00
 ENEMY_DATA = 0x5800  # dins l'area alliberada pels frames comprimits (cache 6x512: 0x4C00..0x57FF, dades 0x5800..0x59FF)
-ENEMY_FRAMES = os.path.join(PROJ, "assets", "bbdata", "ENEMI1.BIN")
 # L2-L6: ENEMI2.BIN..ENEMI6.BIN (mateix format de 16 celes); build_enemybank
 # els tria per level_idx.
 ENEMY_C_SOURCES = ["src/enemy.c"]
 ENEMY_ASM_SOURCES = ["engine/enemy_table.s"]
 ENEMY_C_HEADERS = {
-    "src/enemy.c": ["engine/cpctelera.h", "engine/bank.h",
-                    "src/moving.h", "src/sprite.h", "src/enemy.h", "src/level_pkg.h"],
+    "src/enemy.c": ["engine/cpctelera.h", "src/moving.h", "src/enemy.h", "src/level_params.h"],
 }
 
 # --- Banc 5 (CP-2.2): lògica moving.* enganxada darrere el TRIG a cada nivell;
@@ -121,7 +119,7 @@ BANK_C_SOURCES = ["src/moving_bank.c"]
 BANK_ASM_SOURCES = ["engine/bank5_table.s"]
 BANK_C_HEADERS = {
     "src/moving_bank.c": ["engine/cpctelera.h", "engine/bank.h",
-                          "src/moving.h", "src/sprite.h", "src/level_pkg.h",
+                          "src/moving.h", "src/sprite.h", "engine/mus.h",
                           "src/level_params.h"],
 }
 
@@ -191,65 +189,45 @@ DATA_FILES = [
 ]
 
 
-def run(cmd):
-    print("+ " + " ".join(cmd))
-    if subprocess.run(cmd).returncode != 0:
-        print("ERROR: " + " ".join(cmd))
-        sys.exit(1)
+def run(cmd, headers=()):
+    """Cache per ordre completa, eines, entrades i sortides que usa el build."""
+    if cmd[0] == SDASZ80:
+        target = cmd[-2]
+        outputs = [target, os.path.splitext(target)[0] + ".lst"]
+        inputs, kind = [cmd[-1]], "asm"
+    elif cmd[0] == SDCC:
+        target = cmd[cmd.index("-o") + 1]
+        outputs = [target]
+        if "-c" in cmd:
+            inputs, kind = [cmd[cmd.index("-c") + 1], *headers], "c"
+        else:
+            inputs, kind = [arg for arg in cmd if arg.endswith(".rel")], "link"
+            outputs.append(os.path.splitext(target)[0] + ".map")
+    else:
+        raise ValueError(cmd)
+    tools = cache.toolchain(SDCC, SDASZ80)
+    if kind == "c" and os.path.basename(inputs[0]) in ("main.c", "front.c"):
+        # Les taules CHS contenen CRC de tots els paquets. Si nomes canvien
+        # macros que aquesta unitat no usa, el preprocessat es identic.
+        pp = target + ".pp"
+        args = cmd[:cmd.index("-c")] + ["-E", inputs[0]]
+        preprocess = cache.Step([pp], inputs, [tools, *args])
+        if not preprocess.fresh():
+            data = subprocess.check_output(args)
+            with open(pp, "wb") as f:
+                f.write(data)
+            preprocess.done()
+        inputs = [pp]
+    step = cache.Step(outputs, inputs, [tools, *cmd])
+    if not step.fresh():
+        print("+ " + " ".join(cmd))
+        subprocess.run(cmd, check=True)
+        step.done()
+        cache.counts[kind] += 1
 
 
-def is_stale(target, sources):
-    # Frescor per mtime O per hash de contingut (l'mtime sol no és fiable:
-    # algunes eines preserven mtime en editar i el build incremental
-    # enllaçaria .rel rancis amb taules noves = DSK incoherent).
-    # PURA consulta (sense efectes): el marcatge es fa amb mark_fresh()
-    # DESPRÃ‰S de compilar bé (abans, un kill a mig SDCC enverinava el
-    # hash i el següent build saltava la recompilació = binari ranci).
-    if not os.path.exists(target):
-        return True
-    t = os.path.getmtime(target)
-    if any(os.path.exists(s) and os.path.getmtime(s) > t for s in sources):
-        return True
-    h = _src_hash(sources)
-    old = _load_hashes().get(target)
-    return h != old
-
-
-def mark_fresh(target, sources):
-    _store_hash(target, _src_hash(sources))
-
-
-def _hashes_path():
-    return os.path.join(PROJ, "obj", ".src_hashes.json")
-
-
-def _load_hashes():
-    try:
-        with open(_hashes_path(), "r", encoding="utf-8") as f:
-            return json.load(f)
-    except (OSError, ValueError):
-        return {}
-
-
-def _store_hash(target, h):
-    try:
-        hashes = _load_hashes()
-        hashes[target] = h
-        with open(_hashes_path(), "w", encoding="utf-8") as f:
-            json.dump(hashes, f)
-    except OSError:
-        pass
-
-
-def _src_hash(sources):
-    h = hashlib.sha1()
-    for s in sorted(set(sources)):
-        try:
-            with open(s, "rb") as f:
-                h.update(f.read())
-        except OSError:
-            h.update(("missing:" + s).encode())
-    return h.hexdigest()
+def packed_step(outputs, sources):
+    return cache.Step(outputs, [__file__, *sources], [cache.zx0_version(), ZX0_QUICK])
 
 
 def find_start(map_path, default=0x0100):
@@ -489,7 +467,7 @@ def build_bank_equ(resident_map):
     return path
 
 
-def build_bank(force, level_idx=None):
+def build_bank(level_idx=None):
     """Compila+enllaça el Banc 5 (moving_bank) a 0x6E00. Retorna BANK5.BIN."""
     obj = os.path.join(PROJ, "obj")
     resident_map = os.path.join(obj, "bluesb.map")
@@ -514,18 +492,14 @@ def build_bank(force, level_idx=None):
             src = lvl_s
         else:
             rel = os.path.join(obj, os.path.splitext(os.path.basename(src))[0] + ".rel")
-        if force or is_stale(rel, [src]):
-            run([SDASZ80, "-plosgff", rel, src])
-            mark_fresh(rel, [src])
+        run([SDASZ80, "-plosgff", rel, src])
         bank_rels.append(rel)
     if level_idx is None:
         for rel_src in BANK_C_SOURCES:
             src = os.path.join(PROJ, rel_src)
             rel = os.path.join(obj, os.path.splitext(os.path.basename(src))[0] + ".rel")
-            headers = [os.path.join(PROJ, name) for name in BANK_C_HEADERS[rel_src]]
-            if force or is_stale(rel, [src] + headers):
-                run([SDCC] + INCLUDES + CFLAGS + ["-c", src, "-o", rel])
-                mark_fresh(rel, [src] + headers)
+            headers = [os.path.join(PROJ, name) for name in BANK_C_HEADERS[rel_src] + ["src/level_pkg.h"]]
+            run([SDCC] + INCLUDES + CFLAGS + ["-c", src, "-o", rel], headers)
             bank_rels.append(rel)
     else:
         # Compilacio per nivell: header i codi a obj/lvl<n> perque SDCC
@@ -550,37 +524,34 @@ def build_bank(force, level_idx=None):
         _sync(hdr_src, hdr)
         rel = os.path.join(vdir, "moving_bank.rel")
         headers = [hdr] + [os.path.join(PROJ, name) for name in BANK_C_HEADERS["src/moving_bank.c"]]
-        if force or is_stale(rel, [src_c] + headers):
-            run([SDCC, "-I" + vdir] + INCLUDES + CFLAGS + ["-c", src_c, "-o", rel])
-            mark_fresh(rel, [src_c] + headers)
+        run([SDCC, "-I" + vdir] + INCLUDES + CFLAGS + ["-c", src_c, "-o", rel], headers)
         bank_rels.append(rel)
     equ_s = os.path.join(obj, "bank_equ.s")
     equ_rel = os.path.join(obj, "bank_equ.rel")
-    if force or is_stale(equ_rel, [equ_s]):
-        run([SDASZ80, "-plosgff", equ_rel, equ_s])
-        mark_fresh(equ_rel, [equ_s])
+    run([SDASZ80, "-plosgff", equ_rel, equ_s])
     bank_rels.append(equ_rel)
     suffix = "" if level_idx is None else "_%d" % level_idx
     ihx = os.path.join(obj, "bank5%s.ihx" % suffix)
     map_path = os.path.join(obj, "bank5%s.map" % suffix)
 
     b5_base = c5_code_base(level_idx)
-    def link_b5(data_loc):
+    def link_b5(data_loc, output):
         run([SDCC, "-mz80", "--no-std-crt0", "--code-loc", "0x%04X" % b5_base,
-             "--data-loc", "0x%04X" % data_loc] + bank_rels + ["-o", ihx])
-        return map_area(map_path, "CODE")
+             "--data-loc", "0x%04X" % data_loc] + bank_rels + ["-o", output])
+        return map_area(os.path.splitext(output)[0] + ".map", "CODE")
 
     # 1a passada amb _DATA a dalt de tot; 2a passada enganxant _DATA just
     # despres del codi: elimina el forat dins la imatge C5.
-    b5_code_s, b5_code_l = link_b5(0x7F80)
-    if b5_code_s is not None:
-        dloc = (b5_code_s + b5_code_l + 7) & 0xFFF8
-        if dloc >= BANK5_TABLE:
-            print("\n[FATAL] Banc 5: _CODE acaba a 0x%04X i _DATA no cap abans "
-                  "de la taula 0x%04X! Cal aprimar moving_bank.c." %
-                  (b5_code_s + b5_code_l, BANK5_TABLE))
-            sys.exit(1)
-        b5_code_s, b5_code_l = link_b5(dloc)
+    b5_code_s, b5_code_l = link_b5(0x7F80, os.path.splitext(ihx)[0] + "_layout.ihx")
+    if b5_code_s is None:
+        raise ValueError("Banc 5 sense _CODE")
+    dloc = (b5_code_s + b5_code_l + 7) & 0xFFF8
+    if dloc >= BANK5_TABLE:
+        print("\n[FATAL] Banc 5: _CODE acaba a 0x%04X i _DATA no cap abans "
+              "de la taula 0x%04X! Cal aprimar moving_bank.c." %
+              (b5_code_s + b5_code_l, BANK5_TABLE))
+        sys.exit(1)
+    b5_code_s, b5_code_l = link_b5(dloc, ihx)
     b5_data_s, b5_data_l = map_area(map_path, "DATA")
     if b5_code_s is not None and b5_data_s is not None and (b5_code_s + b5_code_l) > b5_data_s:
         print("\n[FATAL] Banc 5 _CODE (0x%04X..0x%04X) envaeix _DATA (0x%04X)!" %
@@ -618,7 +589,7 @@ def build_bank(force, level_idx=None):
     return bin_path
 
 
-def build_levelcode(force, level_idx=None):
+def build_levelcode(level_idx=None):
     """Compila el codi del NIVELL (ascensors) per al Banc 1 (C1).
 
     El codi del nivell no ha de viure al Bloc 0 resident (que ha de ser el
@@ -630,15 +601,11 @@ def build_levelcode(force, level_idx=None):
     resident_map = os.path.join(obj, "bluesb.map")
     equ_s = build_bank_equ(resident_map)
     equ_rel = os.path.join(obj, "bank_equ.rel")
-    if force or is_stale(equ_rel, [equ_s]):
-        run([SDASZ80, "-plosgff", equ_rel, equ_s])
-        mark_fresh(equ_rel, [equ_s])
+    run([SDASZ80, "-plosgff", equ_rel, equ_s])
     rels = []
     asm_src = os.path.join(PROJ, "engine", "bank1_table.s")
     asm_rel = os.path.join(obj, "bank1_table.rel")
-    if force or is_stale(asm_rel, [asm_src]):
-        run([SDASZ80, "-plosgff", asm_rel, asm_src])
-        mark_fresh(asm_rel, [asm_src])
+    run([SDASZ80, "-plosgff", asm_rel, asm_src])
     rels.append(asm_rel)
     c_src = os.path.join(PROJ, "src", "level_code.c")
     lid = 0 if level_idx is None else level_idx
@@ -646,13 +613,9 @@ def build_levelcode(force, level_idx=None):
     vdir = os.path.join(obj, f"lvl{lid}")
     inc_vdir = ["-I" + vdir] if os.path.exists(vdir) else []
     headers = [os.path.join(PROJ, n) for n in
-               ("engine/cpctelera.h", "engine/bank.h", "src/moving.h", "src/sprite.h",
+               ("engine/cpctelera.h", "src/moving.h", "src/sprite.h",
                 "src/level_params.h")]
-    if os.path.exists(os.path.join(vdir, "level_pkg.h")):
-        headers.append(os.path.join(vdir, "level_pkg.h"))
-    if force or is_stale(c_rel, [c_src] + headers):
-        run([SDCC, f"-DLEVEL_ID={lid}"] + inc_vdir + INCLUDES + CFLAGS + ["-c", c_src, "-o", c_rel])
-        mark_fresh(c_rel, [c_src] + headers)
+    run([SDCC, f"-DLEVEL_ID={lid}"] + inc_vdir + INCLUDES + CFLAGS + ["-c", c_src, "-o", c_rel], headers)
     rels.append(c_rel)
     rels.append(equ_rel)
     # Base del codi: just despres de la imatge C1 (MUSMAIN.BIN), alineada a 8.
@@ -709,69 +672,26 @@ def parse_spawn_header(path):
     assert len(spawns) == 26 * 9, f"Expected 234 bytes, got {len(spawns)}"
     return spawns
 
-def build_enemybank(force, level_idx=None):
-    """Imatge C6 (walkers L1): frames ENEMI1.BIN a 0x4000 + codi linkat a
-    ENEMY_BASE (taula engine/enemy_table.s primera: slots fixos 0x5A00+3k)
-    + dades a ENEMY_DATA. Retorna obj/ENEMI.BIN (concatenat, llest pel DSK).
-    Requereix bank_equ.s fresc (el genera build_bank: cridar despres)."""
+def build_enemy_code():
+    """L1 carrega el codi comu de C6. L2-L6 nomes canvien cel.les i spawns."""
     obj = os.path.join(PROJ, "obj")
     en_rels = []
     for rel_src in ENEMY_ASM_SOURCES:
         src = os.path.join(PROJ, rel_src)
         rel = os.path.join(obj, os.path.splitext(os.path.basename(src))[0] + ".rel")
-        if force or is_stale(rel, [src]):
-            run([SDASZ80, "-plosgff", rel, src])
-            mark_fresh(rel, [src])
+        run([SDASZ80, "-plosgff", rel, src])
         en_rels.append(rel)
-    if level_idx is None:
-        for rel_src in ENEMY_C_SOURCES:
-            src = os.path.join(PROJ, rel_src)
-            rel = os.path.join(obj, os.path.splitext(os.path.basename(src))[0] + ".rel")
-            headers = [os.path.join(PROJ, name) for name in ENEMY_C_HEADERS[rel_src]]
-            if force or is_stale(rel, [src] + headers):
-                run([SDCC] + INCLUDES + CFLAGS + ["-c", src, "-o", rel])
-                mark_fresh(rel, [src] + headers)
-            en_rels.append(rel)
-    else:
-        vdir = os.path.join(obj, "lvl%d" % level_idx)
-        os.makedirs(vdir, exist_ok=True)
-        src_c = os.path.join(vdir, "enemy.c")
-        hdr = os.path.join(vdir, "level_pkg.h")
-        def _sync(a, b):
-            data = open(a, "rb").read()
-            if not os.path.exists(b) or open(b, "rb").read() != data:
-                open(b, "wb").write(data)
-        _sync(os.path.join(PROJ, "src", "enemy.c"), src_c)
-        if level_idx == 0:
-            hdr_src = os.path.join(PROJ, "src", "level_pkg.h")
-        else:
-            hdr_src = os.path.join(vdir, "level_pkg.h")
-            if not os.path.exists(hdr_src):
-                print("\n[FATAL] Falta %s; genera'l amb pack_level.py %d --outdir %s" %
-                      (hdr_src, level_idx, vdir))
-                sys.exit(1)
-        _sync(hdr_src, hdr)
-        spawn_h = os.path.join(vdir, "enemy_spawn.h")
-        spawn_src = os.path.join(HERE, "dos_level_tables.json")
-        if not os.path.isfile(spawn_src):
-            spawn_src = os.path.join(PROJ, "tools", "blues_dos", "bb", "staticres.c")
-        spawn_gen = os.path.join(HERE, "gen_enemy_spawn.py")
-        if force or is_stale(spawn_h, [spawn_src, spawn_gen]):
-            run([sys.executable, spawn_gen,
-                 "--level", str(level_idx), "--out", spawn_h])
-            mark_fresh(spawn_h, [spawn_src, spawn_gen])
-        rel = os.path.join(vdir, "enemy.rel")
-        headers = [hdr] + [os.path.join(PROJ, name) for name in ENEMY_C_HEADERS["src/enemy.c"]] + [spawn_h]
-        if force or is_stale(rel, [src_c] + headers):
-            run([SDCC, "-I" + vdir] + INCLUDES + CFLAGS_ENEMY + ["-c", src_c, "-o", rel])
-            mark_fresh(rel, [src_c] + headers)
+    for rel_src in ENEMY_C_SOURCES:
+        src = os.path.join(PROJ, rel_src)
+        rel = os.path.join(obj, os.path.splitext(os.path.basename(src))[0] + ".rel")
+        headers = [os.path.join(PROJ, name) for name in ENEMY_C_HEADERS[rel_src]]
+        run([SDCC] + INCLUDES + CFLAGS_ENEMY + ["-c", src, "-o", rel], headers)
         en_rels.append(rel)
     en_rels.append(os.path.join(obj, "bank_equ.rel"))
-    suffix = "" if level_idx is None else "_%d" % level_idx
-    ihx = os.path.join(obj, "enemybank%s.ihx" % suffix)
+    ihx = os.path.join(obj, "enemybank_0.ihx")
     run([SDCC, "-mz80", "--no-std-crt0", "--code-loc", "0x%04X" % ENEMY_BASE,
          "--data-loc", "0x%04X" % ENEMY_DATA] + en_rels + ["-o", ihx])
-    map_path = os.path.join(obj, "enemybank%s.map" % suffix)
+    map_path = os.path.join(obj, "enemybank_0.map")
     en_code_s, en_code_l = map_area(map_path, "CODE")
     en_data_s, en_data_l = map_area(map_path, "DATA")
     # Layout C6: blocs 0x4000, s_spawn 0x4B00, cache 6 x 512 B a 0x4C00,
@@ -798,17 +718,31 @@ def build_enemybank(force, level_idx=None):
             print("\n[FATAL] Slot %s: esperat 0x%04X, mapa diu %s. Revisa enemy_table.s!" %
                   (name, want, ("0x%04X" % got) if got >= 0 else "absent"))
             sys.exit(1)
-    code_path = os.path.join(obj, "ENEMYCODE%s.BIN" % suffix)
+    code_path = os.path.join(obj, "ENEMYCODE_0.BIN")
     convert_ihx(ihx, code_path, start_addr=ENEMY_BASE,
                 max_length=en_code_l)
-    frames_path = ENEMY_FRAMES if level_idx in (None, 0) else \
-        os.path.join(PROJ, "assets", "bbdata", "ENEMI%d.BIN" % (level_idx + 1))
+    return open(code_path, "rb").read()
+
+
+def build_enemybank(level_idx, code):
+    obj = os.path.join(PROJ, "obj")
+    suffix = "_%d" % level_idx
+    spawn_h = os.path.join(obj, "lvl%d" % level_idx, "enemy_spawn.h")
+    spawn_src = os.path.join(HERE, "dos_level_tables.json")
+    if not os.path.isfile(spawn_src):
+        spawn_src = os.path.join(HERE, "blues_dos", "bb", "staticres.c")
+    spawn_gen = os.path.join(HERE, "gen_enemy_spawn.py")
+    step = cache.Step([spawn_h], [spawn_src, spawn_gen, os.path.join(HERE, "pack_level.py")])
+    if not step.fresh():
+        subprocess.run([sys.executable, spawn_gen, "--level", str(level_idx),
+                        "--out", spawn_h], check=True)
+        step.done()
+    frames_path = os.path.join(PROJ, "assets", "bbdata", "ENEMI%d.BIN" % (level_idx + 1))
     # The checked-in enemy frames preserve the edits made with the graphics tools.
     # Reimport or regenerate them explicitly when changing the source artwork.
     if not os.path.isfile(frames_path):
         raise FileNotFoundError(f"Missing enemy asset {frames_path}. Restore it from Git.")
     frames = open(frames_path, "rb").read()
-    code = open(code_path, "rb").read()
     assert len(frames) % 512 == 0 and len(frames) // 512 >= 14, len(frames)
 
     # --- Frames comprimits PER CELA (ZX0) + cache de 6 slots (veure enemy.c) ---
@@ -821,7 +755,6 @@ def build_enemybank(force, level_idx=None):
     #   0x5A00..        codi (ENEMYCODE.BIN)
     # La taula de restore del nivell ja NO viu aqui: esta a C1 (descriptor
     # a C1:0x76D8), perque 0x4C00..0x4FB4 fa falta per als 6 slots.
-    from zx0pkg.zx0 import zx0_compress
     EN_TABLE = 0x4000
     EN_BLOCKS = 0x4040
     EN_CACHE = 0x4C00
@@ -830,7 +763,7 @@ def build_enemybank(force, level_idx=None):
     table = bytearray()
     blocks = bytearray()
     for i in range(ncell):
-        out, _ = zx0_compress(bytes(frames[i * 512:(i + 1) * 512]),
+        out = cache.compress(bytes(frames[i * 512:(i + 1) * 512]),
                               classic=True, quick=True)
         table += struct.pack("<H", EN_BLOCKS + len(blocks))
         blocks += bytes(out)
@@ -849,10 +782,8 @@ def build_enemybank(force, level_idx=None):
     im[0:len(table)] = table
     im[EN_BLOCKS - 0x4000:EN_BLOCKS - 0x4000 + len(blocks)] = blocks
     # s_spawn (pack_level.py): 0x4B14..0x4BFD, just abans de la cache.
-    rt_lvl = 0 if level_idx is None else level_idx
     EN_SPAWN = 0x4B14
-    sp_path = os.path.join(obj, f"lvl{rt_lvl}", "enemy_spawn.h")
-    sp_bin = parse_spawn_header(sp_path) if os.path.exists(sp_path) else b""
+    sp_bin = parse_spawn_header(spawn_h)
     if EN_BLOCKS + len(blocks) > EN_SPAWN:
         print("\n[FATAL] Blocs ZX0 d'enemics (fins 0x%04X) xoquen amb s_spawn (0x%04X)!"
               % (EN_BLOCKS + len(blocks), EN_SPAWN))
@@ -863,7 +794,7 @@ def build_enemybank(force, level_idx=None):
         sys.exit(1)
     if sp_bin:
         im[EN_SPAWN - 0x4000:EN_SPAWN - 0x4000 + len(sp_bin)] = sp_bin
-    if level_idx in (None, 0):
+    if level_idx == 0:
         im = bytes(im) + code
     else:
         im = bytes(im[:0x1000])
@@ -873,8 +804,7 @@ def build_enemybank(force, level_idx=None):
     out_path = os.path.join(obj, "ENEMI%s.BIN" % suffix)
     if not os.path.exists(out_path) or open(out_path, "rb").read() != im:
         open(out_path, "wb").write(im)
-    print("ENEMYB%s: blocs %d B + codi %d B = %d B (0x4000..0x%04X)"
-          % (suffix, len(blocks), len(code), total, 0x4000 + total))
+    print("ENEMYB%s: %d B (0x4000..0x%04X)" % (suffix, total, 0x4000 + total))
     # EQU pel GAME (render.c llegeix s_hud_strips a 0x6000 paginant Banc C1 / C0).
     ext_s = os.path.join(obj, "enemy_ext.s")
     ext_txt = ("    .module enemy_ext\n"
@@ -901,7 +831,7 @@ FDC_BANK_DATA = 0x8300
 FDC_BANK_WINLEN = 0x1000  # scratch 0x8000..0x8FFF (VRAM pag.2; el GAME
                           # l'esborra amb memset post-carregues)
 
-def build_fdc_hold(force):
+def build_fdc_hold():
     """Genera+assembla obj/fdc_hold.s (MUS_HOLD + GBANK_ADDR del GAME).
     El motor (assets_fdc.s, 3 links: starter/scratch) hi escriu l'HOLD i
     mante _g_bank (invariant bank_set: _g_bank PRIMER, despres OUT) perque
@@ -928,17 +858,15 @@ def build_fdc_hold(force):
     if not os.path.exists(hold_s) or open(hold_s).read() != hold_txt:
         open(hold_s, "w").write(hold_txt)
     hold_rel = os.path.join(obj, "fdc_hold.rel")
-    if force or is_stale(hold_rel, [hold_s]):
-        run([SDASZ80, "-plosgff", hold_rel, hold_s])
-        mark_fresh(hold_rel, [hold_s])
+    run([SDASZ80, "-plosgff", hold_rel, hold_s])
     print("FDCHOLD: MUS_HOLD=0x%04X GBANK_ADDR=0x%04X" % (addr, gbank))
     return hold_rel
 
 
-def build_fdcbank(force):
+def build_fdcbank():
     """Enllaça FDC.BIN (motor FDC sencer) a 0x8000. Retorna FDC.BIN."""
     obj = os.path.join(PROJ, "obj")
-    hold_rel = build_fdc_hold(force)
+    hold_rel = build_fdc_hold()
     bank_rels = [os.path.join(obj, "fdc.rel"), os.path.join(obj, "assets_fdc.rel"),
                  hold_rel]
     ihx = os.path.join(obj, "fdcbank.ihx")
@@ -978,7 +906,7 @@ def build_fdcbank(force):
     return bin_path
 
 
-def build_front(force):
+def build_front():
     """Enllaca FRONT.BIN (front.c banked C4:0x4000 + slot + EQU centrals).
     Necessita el mapa resident (bluesb.map) per resoldre stub/depack/args.
     Retorna FRONT.BIN."""
@@ -1034,30 +962,21 @@ def build_front(force):
     ext_txt += "    .globl _fmap_stick_base\n_fmap_stick_base = 0x%04X\n" % stick_base
     if not os.path.exists(ext_s) or open(ext_s).read() != ext_txt:
         open(ext_s, "w").write(ext_txt)
-    # Compila front.c (cache mtime+hash com la resta).
+    # Compila front.c amb les taules generades.
     src = os.path.join(PROJ, FRONT_C_SOURCE)
     rel = os.path.join(obj, "front.rel")
     headers = [os.path.join(PROJ, name) for name in FRONT_C_HEADERS]
-    if force or is_stale(rel, [src] + headers):
-        run([SDCC] + INCLUDES + CFLAGS + ["-c", src, "-o", rel])
-        mark_fresh(rel, [src] + headers)
+    run([SDCC] + INCLUDES + CFLAGS + ["-c", src, "-o", rel], headers)
     tab_s = os.path.join(PROJ, "engine", "front_table.s")
     tab_rel = os.path.join(obj, "front_table.rel")
-    if force or is_stale(tab_rel, [tab_s]):
-        run([SDASZ80, "-plosgff", tab_rel, tab_s])
-        mark_fresh(tab_rel, [tab_s])
+    run([SDASZ80, "-plosgff", tab_rel, tab_s])
     # Decoder ZX0 al FRONT (era resident; ~94 B de Bloc 0). El GAME ja no
     # l'enllaca (GAME_LINK_SKIP); el FRONT el crida en banc C4 (nomes toca
     # scratch 0x8400 + VRAM + AF', com en central: mateixa seguretat).
-    dec_s = os.path.join(PROJ, "engine", "zx0_decompress.s")
+    # compile_and_link ja ha assemblat el decoder (ASM_SOURCES).
     dec_rel = os.path.join(obj, "zx0_decompress.rel")
-    if force or is_stale(dec_rel, [dec_s]):
-        run([SDASZ80, "-plosgff", dec_rel, dec_s])
-        mark_fresh(dec_rel, [dec_s])
     ext_rel = os.path.join(obj, "front_ext.rel")
-    if force or is_stale(ext_rel, [ext_s]):
-        run([SDASZ80, "-plosgff", ext_rel, ext_s])
-        mark_fresh(ext_rel, [ext_s])
+    run([SDASZ80, "-plosgff", ext_rel, ext_s])
     ihx = os.path.join(obj, "front.ihx")
     run([SDCC, "-mz80", "--no-std-crt0", "--code-loc", "0x%04X" % FRONT_BASE,
          "--data-loc", "0x%04X" % FRONT_DATA,
@@ -1094,13 +1013,16 @@ def build_front(force):
     return bin_path
 
 
-def akg_convert(src_path, mod, force):
+def akg_convert(src_path, mod):
     """Converteix .akg/RASM a .s sdas (cache per hash) via tools/akg_rasm2sdas.
     Retorna el .s generat a obj/."""
     obj = os.path.join(PROJ, "obj")
     dst = os.path.join(obj, mod + ".s")
     sys.path.insert(0, os.path.join(PROJ, "tools"))
     import akg_rasm2sdas
+    step = cache.Step([dst], [os.path.join(PROJ, src_path), akg_rasm2sdas.__file__, __file__])
+    if step.fresh():
+        return dst
     text = open(os.path.join(PROJ, src_path), "rb").read().decode("latin1")
     if mod == "player_akg":
         sfx_anchor = ";Plays the sound effects, if desired.\n"
@@ -1108,13 +1030,8 @@ def akg_convert(src_path, mod, force):
         assert text_lf.count(sfx_anchor) == 1, "PLY_AKG_Play SFX marker not found"
         text = text_lf.replace(sfx_anchor, sfx_anchor + "        call #7F5E\n", 1)
     out, asserts, decisions = akg_rasm2sdas.convert(text, module=mod)
-    old = None
-    try:
-        old = open(dst).read()
-    except OSError:
-        pass
-    if old != out or force:
-        open(dst, "w").write(out)
+    open(dst, "w").write(out)
+    step.done()
     return dst
 
 
@@ -1179,9 +1096,16 @@ def build_c1_pre(level_idx, song_bin):
     go_src = os.path.join(PROJ, "assets", "bbdata", "GAMEOVER_%d.BIN" % level_idx)
     gen_go_py = os.path.join(HERE, "gen_gameover.py")
     go_sqv = os.path.join(PROJ, "assets", "bbdata", "SPRITE.SQV")
-    if is_stale(go_src, [gen_go_py, go_sqv]):
+    go_outputs = [go_src]
+    if level_idx == 0:
+        go_outputs.append(os.path.join(PROJ, "assets", "bbdata", "GAMEOVER.BIN"))
+    step = cache.Step(go_outputs, [gen_go_py, go_sqv, os.path.join(HERE, "pack_level.py"),
+                                  os.path.join(HERE, "bbdata", "sprites.py"),
+                                  os.path.join(HERE, "bbdata", "unsqz.py")])
+    if not step.fresh():
         import gen_gameover
         gen_gameover.generate_gameover(level_idx)
+        step.done()
     go_raw = open(go_src, "rb").read()
     assert len(go_raw) == 1360, len(go_raw)
     rr_data = open(os.path.join(PROJ, "assets", "bbdata",
@@ -1226,17 +1150,13 @@ def read_c1_layout(level_idx):
                 content_len=vals[6])
 
 
-def build_music(force):
+def build_music():
     """MUSBANK.BIN (player@0x4000 + intro@slot) + MUSMAIN.BIN (tema@slot).
     Genera obj/mus_ext.s (EQU _akg_init/_akg_play pel GAME)."""
     obj = os.path.join(PROJ, "obj")
-    # Player (cache mtime+hash; el .rel depen del .s GENERAT + conversor).
-    conv = os.path.join(PROJ, "tools", "akg_rasm2sdas.py")
-    ps = akg_convert(MUS_PLAYER_SRC, "player_akg", force)
+    ps = akg_convert(MUS_PLAYER_SRC, "player_akg")
     prel = os.path.join(obj, "player_akg.rel")
-    if force or is_stale(prel, [ps, os.path.join(PROJ, MUS_PLAYER_SRC), conv]):
-        run([SDASZ80, "-plosgff", prel, ps])
-        mark_fresh(prel, [ps, os.path.join(PROJ, MUS_PLAYER_SRC), conv])
+    run([SDASZ80, "-plosgff", prel, ps])
     pbin = os.path.join(obj, "player_akg.bin")
     psize, plabels = link_bin(prel, "musplayer", MUS_PLAYER_BASE, None, pbin,
                               extra_labels=("PLY_AKG_Init", "PLY_AKG_Play", "PLY_AKG_Stop"))
@@ -1247,11 +1167,9 @@ def build_music(force):
     songs = {}
     for tag, src in (("intro", MUS_INTRO_SRC), ("main", MUS_MAIN_SRC),
                      ("theme1", MUS_THEME1_SRC), ("theme2", MUS_THEME2_SRC)):
-        ss = akg_convert(src, "song_" + tag, force)
+        ss = akg_convert(src, "song_" + tag)
         srel = os.path.join(obj, "song_" + tag + ".rel")
-        if force or is_stale(srel, [ss, os.path.join(PROJ, src), conv]):
-            run([SDASZ80, "-plosgff", srel, ss])
-            mark_fresh(srel, [ss, os.path.join(PROJ, src), conv])
+        run([SDASZ80, "-plosgff", srel, ss])
         sbin = os.path.join(obj, "song_" + tag + ".bin")
         ssize, _ = link_bin(srel, "mussong_" + tag, MUS_SONG_SLOT, None, sbin)
         if MUS_SONG_SLOT + ssize > 0x8000:
@@ -1266,19 +1184,15 @@ def build_music(force):
     hb_src = os.path.join(PROJ, "src", "hud_bank.c")
     hb_rel = os.path.join(obj, "hud_bank.rel")
     hb_headers = [os.path.join(PROJ, n) for n in
-                  ("engine/cpctelera.h", "src/moving.h", "src/level_params.h")]
-    if force or is_stale(hb_rel, [hb_src] + hb_headers):
-        run([SDCC] + INCLUDES + CFLAGS + ["-c", hb_src, "-o", hb_rel])
-        mark_fresh(hb_rel, [hb_src] + hb_headers)
+                  ("engine/cpctelera.h", "engine/mus.h", "src/moving.h", "src/level_params.h")]
+    run([SDCC] + INCLUDES + CFLAGS + ["-c", hb_src, "-o", hb_rel], hb_headers)
     equ_s = build_bank_equ(os.path.join(obj, "bluesb.map"))
     equ_rel = os.path.join(obj, "bank_equ.rel")
-    if force or is_stale(equ_rel, [equ_s]):
-        run([SDASZ80, "-plosgff", equ_rel, equ_s])
-        mark_fresh(equ_rel, [equ_s])
+    run([SDASZ80, "-plosgff", equ_rel, equ_s])
     hb_ihx = os.path.join(obj, "hudbank.ihx")
     run([SDCC, "-mz80", "--no-std-crt0", "--code-loc", "0x%04X" % hb_base,
          "--data-loc", "0x%04X" % hb_data] +
-        [hb_rel, equ_rel, assemble_equ(os.path.join(obj, "enemy_ext.s"), force)] + ["-o", hb_ihx])
+        [hb_rel, equ_rel, assemble_equ(os.path.join(obj, "enemy_ext.s"))] + ["-o", hb_ihx])
     hb_map = os.path.join(obj, "hudbank.map")
     code_s, code_l = map_area(hb_map, "CODE")
     data_s, data_l = map_area(hb_map, "DATA")
@@ -1339,9 +1253,7 @@ def build_music(force):
     run([SDASZ80, "-plosgff", sfx_equ_rel, sfx_equ_s])
     sfx_src = os.path.join(PROJ, "engine", "sfx_classic.s")
     sfx_rel = os.path.join(obj, "sfx_classic.rel")
-    if force or is_stale(sfx_rel, [sfx_src]):
-        run([SDASZ80, "-plosgff", sfx_rel, sfx_src])
-        mark_fresh(sfx_rel, [sfx_src])
+    run([SDASZ80, "-plosgff", sfx_rel, sfx_src])
     sfx_ihx = os.path.join(obj, "sfx_classic.ihx")
     run([SDCC, "-mz80", "--no-std-crt0", "--code-loc", "0x7F5E", "--data-loc", "0x8000",
          sfx_rel, sfx_equ_rel, equ_rel, "-o", sfx_ihx])
@@ -1398,32 +1310,27 @@ def build_music(force):
     return mbin, mainbin
 
 
-def assemble_equ(src, force=False):
+def assemble_equ(src):
     rel = os.path.splitext(src)[0] + ".rel"
-    if force or is_stale(rel, [src]):
-        run([SDASZ80, "-plosgff", rel, src])
-        mark_fresh(rel, [src])
+    run([SDASZ80, "-plosgff", rel, src])
     return rel
 
 
-def compile_and_link(force, *, bootstrap=False):
+def compile_and_link(*, bootstrap=False):
     obj = os.path.join(PROJ, "obj")
     objs = []
     for rel_src in ASM_SOURCES:
         src = os.path.join(PROJ, rel_src)
         rel = os.path.join(obj, os.path.splitext(os.path.basename(src))[0] + ".rel")
-        if force or is_stale(rel, [src]):
-            run([SDASZ80, "-plosgff", rel, src])
-            mark_fresh(rel, [src])
+        run([SDASZ80, "-plosgff", rel, src])
         if rel_src not in GAME_LINK_SKIP:
             objs.append(rel)
     for rel_src in C_SOURCES:
         src = os.path.join(PROJ, rel_src)
         rel = os.path.join(obj, os.path.splitext(os.path.basename(src))[0] + ".rel")
         headers = [os.path.join(PROJ, name) for name in C_HEADERS[rel_src]]
-        if force or is_stale(rel, [src] + headers):
-            run([SDCC] + INCLUDES + CFLAGS + ["-c", src, "-o", rel])
-            mark_fresh(rel, [src] + headers)
+        flags = ["-DDEBUG_LEVEL_SELECT"] if DEBUG_MODE and rel_src == "src/main.c" else []
+        run([SDCC] + INCLUDES + CFLAGS + flags + ["-c", src, "-o", rel], headers)
         if rel_src not in GAME_LINK_SKIP:
             objs.append(rel)
     # The first link only produces a symbol map for the banked code.
@@ -1436,13 +1343,17 @@ def compile_and_link(force, *, bootstrap=False):
             f.write("    .module resident_bootstrap\n")
             for name in names:
                 f.write(f"    .globl {name}\n{name} = 0\n")
-        objs.append(assemble_equ(stub, force=True))
+        objs.append(assemble_equ(stub))
     else:
         for name in ("mus_ext.s", "hud_ext.s"):
-            objs.append(assemble_equ(os.path.join(obj, name), force))
-    objs.append(assemble_equ(os.path.join(obj, "enemy_ext.s"), force))
+            objs.append(assemble_equ(os.path.join(obj, name)))
+    objs.append(assemble_equ(os.path.join(obj, "enemy_ext.s")))
     ihx = os.path.join(obj, PROGNAME + ".ihx")
-    run([SDCC] + LINKARGS + objs + ["-o", ihx])
+    linkargs = list(LINKARGS)
+    if DEBUG_MODE:
+        # El selector de nivell amplia _CODE. _DATA ha de quedar sota 0x3D80.
+        linkargs[linkargs.index("0x3820")] = "0x3858"
+    run([SDCC] + linkargs + objs + ["-o", ihx])
     map_path = os.path.join(obj, PROGNAME + ".map")
     if bootstrap:
         return
@@ -1576,17 +1487,16 @@ ST_DATA = 0x8A00
 ST_WIN = 0x0B00
 
 
-def build_starter(force):
+def build_starter():
     """Compila+enllaça el starter (load 0x3000, run 0xC000). Retorna (bin, s_start)."""
     obj = os.path.join(PROJ, "obj")
     src = os.path.join(PROJ, "engine", "starter.c")
     rel = os.path.join(obj, "starter.rel")
     headers = [os.path.join(PROJ, "src", "starter_tables.h"),
+               os.path.join(PROJ, "engine", "cpctelera.h"),
                os.path.join(PROJ, "engine", "fdc.h"),
                os.path.join(PROJ, "engine", "boot_vinyl.h")]
-    if force or is_stale(rel, [src] + headers):
-        run([SDCC] + INCLUDES + CFLAGS + ["-c", src, "-o", rel])
-        mark_fresh(rel, [src] + headers)
+    run([SDCC] + INCLUDES + CFLAGS + ["-c", src, "-o", rel], headers)
     fdc_rel = os.path.join(obj, "fdc.rel")
     assets_rel = os.path.join(obj, "assets_fdc.rel")
     hold_rel = os.path.join(obj, "fdc_hold.rel")
@@ -1711,10 +1621,9 @@ def remap_select(data):
 
 
 def zx0_pack_all():
-    """Comprimeix les pantalles FRONT a obj/<TAG>.ZX0 (cache per mtime).
+    """Comprimeix les pantalles FRONT a obj/<TAG>.ZX0 (cache per contingut).
     FSELECT porta la cua DANCE20 (20 frames) a sobre: deps inclouen el
     generador i el .BIN."""
-    from zx0pkg.zx0 import zx0_compress
     d20 = os.path.join(PROJ, "assets", "bbdata", "DANCE20.BIN")
     gen20 = os.path.join(PROJ, "tools", "gen_select_dance.py")
     mst = os.path.join(PROJ, "assets", "bbdata", "MAPSTICK.BIN")
@@ -1725,18 +1634,19 @@ def zx0_pack_all():
         deps = [src] if tag != "FSELECT" else [src, d20, gen20, __file__]
         if tag == "FMAP":
             deps = [src, mst, genmst, __file__]
-        if is_stale(dst, deps):
+        step = packed_step([dst], deps)
+        if not step.fresh():
             data = open(src, "rb").read()
             if tag == "FSELECT":
                 data = remap_select(data)
-            out, stats = zx0_compress(bytes(data), classic=True, quick=ZX0_QUICK)
+            out = cache.compress(bytes(data), classic=True, quick=ZX0_QUICK)
             out = bytes(out)
             if tag == "FSELECT":
                 out = out + build_dance()
             if tag == "FMAP":
                 out = out + build_mapstick()
             open(dst, "wb").write(out)
-            mark_fresh(dst, deps)
+            step.done()
             print("ZX0: %s %d -> %d B (classic v1, %s)" %
                   (tag, len(data), len(out), "quick" if ZX0_QUICK else "optimal"))
 
@@ -1748,26 +1658,23 @@ def build_level_bundles(force=False):
     Els paquets de nivell els genera build_level_packages().
     """
     obj = os.path.join(PROJ, "obj")
-    from zx0pkg.zx0 import zx0_compress
 
     # C7: bucle de restore del jugador a 0x7E80 (self-contained, <=128 B).
     # Allibera el bucle del resident (sprite.s) i el manté fora de la finestra
     # bancada: s'executa amb C7 mapejat, com el restore.
     pr_src = os.path.join(PROJ, "engine", "player_restore_c7.s")
     pr_bin = os.path.join(obj, "player_restore_c7.bin")
-    if force or is_stale(pr_bin, [pr_src]):
-        pr_rel = os.path.join(obj, "player_restore_c7.rel")
-        pr_ihx = os.path.join(obj, "player_restore_c7.ihx")
-        run([SDASZ80, "-plosgff", "-o", pr_rel, pr_src])
-        run([SDCC, "-mz80", "--no-std-crt0", "--code-loc", "0x7E80",
-             pr_rel, "-o", pr_ihx])
-        pr_map = os.path.join(obj, "player_restore_c7.map")
-        code_s, code_l = map_area(pr_map, "CODE")
-        if code_s is None or code_l > 0x80:
-            print("\n[FATAL] restore C7: %s B > 128!" % code_l)
-            sys.exit(1)
-        convert_ihx(pr_ihx, pr_bin, start_addr=0x7E80, max_length=0x80)
-        mark_fresh(pr_bin, [pr_src])
+    pr_rel = os.path.join(obj, "player_restore_c7.rel")
+    pr_ihx = os.path.join(obj, "player_restore_c7.ihx")
+    run([SDASZ80, "-plosgff", "-o", pr_rel, pr_src])
+    run([SDCC, "-mz80", "--no-std-crt0", "--code-loc", "0x7E80",
+         pr_rel, "-o", pr_ihx])
+    pr_map = os.path.join(obj, "player_restore_c7.map")
+    code_s, code_l = map_area(pr_map, "CODE")
+    if code_s is None or code_l > 0x80:
+        print("\n[FATAL] restore C7: %s B > 128!" % code_l)
+        sys.exit(1)
+    convert_ihx(pr_ihx, pr_bin, start_addr=0x7E80, max_length=0x80)
     pr_data = open(pr_bin, "rb").read()
     assert len(pr_data) == 0x80, len(pr_data)
 
@@ -1775,27 +1682,29 @@ def build_level_bundles(force=False):
     jake_dst = os.path.join(obj, "JAKE.ZX0")
     pf_src = os.path.join(PROJ, "assets", "bbdata", "PFRAMES.BIN")
     ex_src = os.path.join(PROJ, "assets", "bbdata", "EXTRA.BIN")
-    if force or is_stale(jake_dst, [pf_src, ex_src, pr_bin]):
+    step = packed_step([jake_dst], [pf_src, ex_src, pr_bin])
+    if force or not step.fresh():
         pf_data = open(pf_src, "rb").read()
         ex_data = open(ex_src, "rb").read()
         raw = pf_data + bytes(14880 - len(pf_data)) + ex_data + bytes(0x80) + pr_data
         assert len(raw) == 16128, len(raw)
-        out, _ = zx0_compress(bytes(raw), classic=True, quick=ZX0_QUICK)
+        out = cache.compress(bytes(raw), classic=True, quick=ZX0_QUICK)
         open(jake_dst, "wb").write(bytes(out))
-        mark_fresh(jake_dst, [pf_src, ex_src, pr_bin])
+        step.done()
         print("ZX0: JAKE %d -> %d B" % (len(raw), len(out)))
 
     # 2. ELWOOD.ZX0
     elwood_dst = os.path.join(obj, "ELWOOD.ZX0")
     el_src = os.path.join(PROJ, "assets", "bbdata", "ELWOOD.BIN")
-    if force or is_stale(elwood_dst, [el_src, ex_src, pr_bin]):
+    step = packed_step([elwood_dst], [el_src, ex_src, pr_bin])
+    if force or not step.fresh():
         el_data = open(el_src, "rb").read()
         ex_data = open(ex_src, "rb").read()
         raw = el_data + bytes(14880 - len(el_data)) + ex_data + bytes(0x80) + pr_data
         assert len(raw) == 16128, len(raw)
-        out, _ = zx0_compress(bytes(raw), classic=True, quick=ZX0_QUICK)
+        out = cache.compress(bytes(raw), classic=True, quick=ZX0_QUICK)
         open(elwood_dst, "wb").write(bytes(out))
-        mark_fresh(elwood_dst, [el_src, ex_src, pr_bin])
+        step.done()
         print("ZX0: ELWOOD %d -> %d B" % (len(raw), len(out)))
 
 
@@ -1889,14 +1798,13 @@ def write_package(path, level_id, flags, sections):
             bank, used, 16384 - used, "" if 16384 - used >= 256 else "  [JUST]"))
 
 
-def build_level_packages(force=False):
+def build_level_packages():
     """Genera LnWORLD.PAK + LnENEMI.ZX0 (manifest) i GAMEOVER.ZX0 (comu).
 
     Fase 2.1: els destins son els MATEIXOS que al format antic, perque el joc
     quedi identic; la Fase 3 els reorganitza (sales a C5, HUD despres de la
     canco...)."""
     obj = os.path.join(PROJ, "obj")
-    from zx0pkg.zx0 import zx0_compress
 
 
 
@@ -1920,7 +1828,7 @@ def build_level_packages(force=False):
         en_dst = os.path.join(obj, tag + "ENEMI.ZX0")
         c1_dst = os.path.join(obj, tag + "C1.PAK")
         srcs = [tiles_src, map_src, trig_src, rooms_src, bank5_src, mus_src,
-                lay_src, en_src, parm_src,
+                lay_src, parm_src,
                 os.path.join(PROJ, "assets", "bbdata", "RESTORE%d.BIN" % lid),
                 os.path.join(PROJ, "assets", "bbdata", "ROOMRESTORE%d.BIN" % lid)]
         if lv["has_code"]:
@@ -1930,11 +1838,13 @@ def build_level_packages(force=False):
         if lid == 5:
             srcs.append(os.path.join(obj, "song_intro.bin"))
 
-        if force or is_stale(world_dst, srcs) or (lv["id"] == 2 and not os.path.exists(c1_dst)):
+        outputs = [world_dst, c1_dst] if lid in (2, 4) else [world_dst]
+        step = packed_step(outputs, srcs)
+        if not step.fresh():
             t_raw = open(tiles_src, "rb").read()
             # L3: els tiles comprimeixen 321 B mes amb quick=False; cal per
             # cabre en 28 sectors (el FDC nomes pot llegir 14.336 B a l'scratch).
-            t_zx, _ = zx0_compress(bytes(t_raw), classic=True,
+            t_zx = cache.compress(bytes(t_raw), classic=True,
                                    quick=ZX0_QUICK if lv["id"] not in (1, 2, 3, 4) else False)
 
             # C5: [mapa][sales][TRIG compacte][codi del mon + taula salts 0x7FE8].
@@ -1965,10 +1875,10 @@ def build_level_packages(force=False):
                 code_buf[si_off:si_off + len(si_raw)] = si_raw
                 code_raw = bytes(code_buf)
             rooms_trig_raw = rooms_raw + trigc_raw
-            map_zx, _ = zx0_compress(bytes(map_raw), classic=True,
+            map_zx = cache.compress(bytes(map_raw), classic=True,
                                      quick=ZX0_QUICK if lv["id"] not in (1, 2, 4) else False)
-            rt_zx, _ = zx0_compress(bytes(rooms_trig_raw), classic=True, quick=ZX0_QUICK)
-            code_zx, _ = zx0_compress(bytes(code_raw), classic=True, quick=ZX0_QUICK)
+            rt_zx = cache.compress(bytes(rooms_trig_raw), classic=True, quick=ZX0_QUICK)
+            code_zx = cache.compress(bytes(code_raw), classic=True, quick=ZX0_QUICK)
             c5_used = len(map_raw) + len(rooms_trig_raw) + len(code_raw)
             assert 16384 - c5_used >= 0, \
                 "C5 del nivell %s: nomes %d B lliures" % (
@@ -2041,7 +1951,7 @@ def build_level_packages(force=False):
             m_data = bytes(m_data)
             # Assegurar que MAI toca 0x7800!
             assert len(m_data) <= (0x7800 - 0x5000), "C1 (len=%d, limit=0x%04X) trepitja C0:0x7800 FDC!" % (len(m_data), 0x5000 + len(m_data))
-            m_zx, _ = zx0_compress(m_data, classic=True,
+            m_zx = cache.compress(m_data, classic=True,
                                    quick=ZX0_QUICK if lv["id"] != 3 else False)
 
             flags = ((1 if lv["has_code"] else 0) | (2 if lv["has_elev"] else 0) |
@@ -2058,24 +1968,25 @@ def build_level_packages(force=False):
             if lv["id"] not in (2, 4):
                 world_secs.append((0xC1, True, 0x5000, bytes(m_zx), len(m_data)))
             write_package(world_dst, lv["id"], flags, world_secs)
-            mark_fresh(world_dst, srcs)
             if lv["id"] in (2, 4):
                 write_package(c1_dst, lv["id"], flags,
                               [(0xC1, True, 0x5000, bytes(m_zx), len(m_data))])
                 print("PAK: %sC1 %d B" % (tag, os.path.getsize(c1_dst)))
+            step.done()
             print("PAK: %sWORLD %d B (tiles=%d c5=%d+%d+%d c1=%d)" %
                   (tag, os.path.getsize(world_dst), len(t_zx), len(map_zx),
                    len(rt_zx), len(code_zx), len(m_zx)))
 
-        if force or is_stale(en_dst, [en_src]):
+        step = packed_step([en_dst], [en_src])
+        if not step.fresh():
             en_raw = open(en_src, "rb").read()
             # L1ENEMI es l'unic paquet d'enemics que porta el CODI compartit de
             # C6 (L2-L6 nomes porten les 16 celes, 4 KB). Va molt just de 16
             # sectors: comprimim amb quick=False (estalvia ~230 B) com ja es fa
             # amb els tilesets de L3/L5. El resultat es queda a la cache ZX0.
-            e_zx, _ = zx0_compress(bytes(en_raw), classic=True, quick=False)
+            e_zx = cache.compress(bytes(en_raw), classic=True, quick=False)
             write_package(en_dst, lv["id"], 0, [(0xC6, True, 0x4000, bytes(e_zx), len(en_raw))])
-            mark_fresh(en_dst, [en_src])
+            step.done()
             print("PAK: %sENEMI %d B" % (tag, os.path.getsize(en_dst)))
 
 
@@ -2320,17 +2231,36 @@ def check_build_inputs():
         raise SystemExit("Missing build inputs (see README.md):\n" + detail)
 
 
+def prepare_level(lid):
+    import pack_level
+    vdir = os.path.join(PROJ, "obj", f"lvl{lid}")
+    assets = os.path.join(PROJ, "assets", "bbdata")
+    sources = [os.path.join(HERE, name) for name in
+               ("pack_level.py", "gen_extra_frames.py", "bbdata/sprites.py",
+                "bbdata/unsqz.py", "dos_level_tables.json",
+                "blues_dos/bb/staticres.c", "blues_dos/bb/level.c")]
+    sources.append(os.path.join(assets, "SPRITE.SQV"))
+    sources += [os.path.join(assets, f"{name}{lid}.BIN")
+                for name in ("MAP", "TRIG", "ROOMS", "TILESET", "DOORS")]
+    outputs = [os.path.join(assets, f"{name}{lid}.BIN") for name in
+               ("MAPC", "TRIGC", "ROOMSC", "TILESETC", "RESTORE", "ROOMRESTORE", "LEVELPARM")]
+    dirs = [vdir] if lid else [vdir, os.path.join(PROJ, "src")]
+    outputs += [os.path.join(d, h) for d in dirs for h in ("level_pkg.h", "hud_pkg.h")]
+    step = cache.Step(outputs, sources)
+    if not step.fresh():
+        pack_level.build_level_pkg(lid, vdir)
+        if lid == 0:
+            for h in ("level_pkg.h", "hud_pkg.h"):
+                shutil.copyfile(os.path.join(vdir, h), os.path.join(PROJ, "src", h))
+        step.done()
+
+
 def main():
     global DEBUG_MODE
+    started = time.perf_counter()
     check_build_inputs()
-    force = "-f" in sys.argv or "--force" in sys.argv
+    cache.begin("-f" in sys.argv or "--force" in sys.argv)
     DEBUG_MODE = "--debug" in sys.argv
-    if DEBUG_MODE:
-        if "-DDEBUG_LEVEL_SELECT" not in CFLAGS:
-            CFLAGS.append("-DDEBUG_LEVEL_SELECT")
-        # Debug _CODE arriba a ~0x3857 (+96 B per tecles 1..6);
-        # desplacem _DATA nomes en Debug a 0x3858 (acaba <= 0x3D80).
-        LINKARGS[LINKARGS.index("0x3820")] = "0x3858"
     os.makedirs(os.path.join(PROJ, "obj"), exist_ok=True)
     mode_file = os.path.join(PROJ, "obj", "build_mode.txt")
     want_mode = "debug" if DEBUG_MODE else "release"
@@ -2345,8 +2275,7 @@ def main():
     crt_path = os.path.join(PROJ, "src", "crt_addrs.h")
     stab_path = os.path.join(PROJ, "src", "starter_tables.h")
     fhdr_path = os.path.join(PROJ, "engine", "front_tables.h")
-    # amb placeholders invalidaria mtime+hash i forzaria recompilar-ho TOT
-    # amb SDCC (~15 min) a cada build encara que res hagi canviat.
+    # Conserva les taules convergides entre builds.
     try:
         hdr_txt = open(hdr_path).read()
     except OSError:
@@ -2374,72 +2303,51 @@ def main():
         open(ext_seed, "w").write("    .module enemy_ext\n"
                                   "    .globl _s_hud_strips\n_s_hud_strips = 0x6000\n")
 
-    import pack_level
-    pack_level.build_level_pkg(0, os.path.join(PROJ, "src"))
     for lvl_i in range(6):
-        vdir = os.path.join(PROJ, "obj", f"lvl{lvl_i}")
-        pack_level.build_level_pkg(lvl_i, vdir)
+        prepare_level(lvl_i)
 
     if not os.path.isfile(os.path.join(PROJ, "obj", PROGNAME + ".map")):
         print("Bootstrap: linking the resident symbol map")
-        compile_and_link(False, bootstrap=True)
+        compile_and_link(bootstrap=True)
 
-    prev = None
-    prev_crt = None
-    prev_stab = None
-    prev_fhdr = None
     # 8 iteracions (no 4): la cadena taules->recompila->CRC nou es pot
     # propagar 3-4 cops (vist 12/10/26: ZX0 mes grans + FSELECT/FMAP nous
     # mouen GAME 2 cops; amb 4 l'starter del DSK quedava amb CRC vell =
     # vermell a l'emu). Si no convergeix, FATAL (mai un DSK incoherent).
     for it in range(8):
-        cur_force = force if it == 0 else False
-        # Header changes from the generated CHS table are picked up through
-        # newer(); avoid recompiling every assembly and C source on pass two.
-        build_music(cur_force)  # MUSICA primer (obj/mus_ext.s pel GAME)
-        game_path, game_start, game_size = compile_and_link(cur_force)
-        build_bank(cur_force, 0)  # Banc 5 per nivell
-        build_bank(cur_force, 1)
-        build_bank(cur_force, 2)
-        build_bank(cur_force, 3)
-        build_bank(cur_force, 4)
-        build_bank(cur_force, 5)
-        build_levelcode(cur_force, 0)  # Banc 1: codi del nivell (ascensors)
-        build_levelcode(cur_force, 1)  # Banc 1: codi del nivell (premses)
-        build_levelcode(cur_force, 4)  # Banc 1: codi del nivell (bastides)
-        build_levelcode(cur_force, 5)  # Banc 1: codi del nivell (ascensors escenari)
-        # L3 no porta codi d'excepcions (has_code=False): estalvia ~1,1 KB al
-        # paquet, que es l'únic que no hi cabia a l'scratch de 14.560 B.
-        build_enemybank(cur_force, 0)  # Banc C3 (walkers; reutilitza bank_equ.rel)
-        build_enemybank(cur_force, 1)
-        build_enemybank(cur_force, 2)
-        build_enemybank(cur_force, 3)
-        build_enemybank(cur_force, 4)
-        build_enemybank(cur_force, 5)
-        build_level_bundles(cur_force)  # JAKE / ELWOOD (Banc C7)
-        build_level_packages(cur_force)  # LnWORLD.PAK / LnENEMI + GAMEOVER (manifest)
-        build_fdcbank(cur_force)  # Banc FDC (fdc.rel/assets_fdc.rel ja compilats)
-        build_front(cur_force)  # FRONT banked (necessita el mapa resident)
-        starter_path, starter_start = build_starter(cur_force)
+        build_music()
+        # HUD i SFX s'enllacen amb el mapa resident de la passada anterior.
+        equ_path = os.path.join(PROJ, "obj", "bank_equ.s")
+        with open(equ_path, "rb") as f:
+            music_equ = f.read()
+        game_path, game_start, game_size = compile_and_link()
+        for lvl_i in range(6):
+            build_bank(lvl_i)
+        for lvl_i in (0, 1, 4, 5):  # C1: ascensors, premses, bastides i escenari
+            build_levelcode(lvl_i)
+        enemy_code = build_enemy_code()
+        for lvl_i in range(6):
+            build_enemybank(lvl_i, enemy_code)
+        build_level_bundles()  # JAKE / ELWOOD (Banc C7)
+        build_level_packages()  # LnWORLD.PAK / LnENEMI + GAMEOVER (manifest)
+        build_fdcbank()  # Banc FDC (fdc.rel/assets_fdc.rel ja compilats)
+        build_front()  # FRONT banked (necessita el mapa resident)
+        starter_path, starter_start = build_starter()
         chs_map, gentry, game_len, game_crc = package(starter_path, starter_start, game_path)
         text = gen_header(chs_map)
         fhdr_text = gen_front_tables(chs_map)
         crt_text = crt_addrs_text(os.path.join(PROJ, "obj", PROGNAME + ".map"))
         stab_text = gen_starter_tables(gentry, game_start, game_len, game_crc, chs_map["FDC"], chs_map["FRONT"], chs_map["MUSBANK"])
-        changed = False
-        # Els headers nous (CHS, CRC, adreces) es calculen ARA, pero no
-        # s'escriuen encara: s'escriuen a l'inici de la iteracio
-        # seguent, ABANS de compilar el resident. Si s'escriuen aqui, el
-        # resident es queda amb el CRC vell i el DSK no arrenca (border
-        # vermell): el CRC del PAK depen del layout del DSK, que depen de la
-        # mida del resident, que depen del CRC... es circular, i perixo el
-        # bucle: primer s'escriuen els headers, despres es compila el
-        # resident, despres es construeix el DSK i es calcula el CRC nou.
-        pending = ((text, hdr_path, "disk_tables.h", "prev"),
-                   (fhdr_text, fhdr_path, "front_tables.h", "prev_fhdr"),
-                   (crt_text, crt_path, "crt_addrs.h", "prev_crt"),
-                   (stab_text, stab_path, "starter_tables.h", "prev_stab"))
-        for cur, path, label, which in pending:
+        # Si el resident ha mogut simbols, revalida els enllacos HUD/SFX
+        # encara que les adreces CHS i les capcaleres no hagin canviat.
+        with open(equ_path, "rb") as f:
+            changed = music_equ != f.read()
+        # Repeteix fins que les taules i els CRC concordin amb el disc.
+        pending = ((text, hdr_path, "disk_tables.h"),
+                   (fhdr_text, fhdr_path, "front_tables.h"),
+                   (crt_text, crt_path, "crt_addrs.h"),
+                   (stab_text, stab_path, "starter_tables.h"))
+        for cur, path, label in pending:
             disk = open(path).read() if os.path.exists(path) else None
             if disk != cur:
                 open(path, "w").write(cur)
@@ -2465,8 +2373,10 @@ def main():
             sys.exit(1)
     if "--dandanator" in sys.argv:
         import build_dandanator
-        build_dandanator.build_all(force=force, debug=DEBUG_MODE)
-    print()
+        build_dandanator.build_all(debug=DEBUG_MODE)
+    c = cache.counts
+    print("[BUILD] %.2f s | C %d | ASM %d | links %d | ZX0 %d (reusats %d)" %
+          (time.perf_counter() - started, c["c"], c["asm"], c["link"], c["zx0"], c["reuse"]))
 
 
 if __name__ == "__main__":

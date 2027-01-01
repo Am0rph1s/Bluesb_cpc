@@ -152,9 +152,11 @@ py -3 tools/build.py --check         # Build + validació DSK
 py -3 tools/build.py --check-boot    # Build + DSK + arrencada
 ```
 
-La caché és per **hash de contingut**: fins i tot un canvi de comentari invalida
-la recompilació. El ~7 s s'aplica a builds sense canvis de fonts; un canvi de
-codi/comentaris pot trigar diversos minuts.
+Per provar els dos formats amb les mateixes fonts, fes servir `py -3 tools/build.py --check --dandanator`. Afegeix `--explain` per veure el motiu de cada reconstrucció. El resum final indica el temps i el nombre de compilacions C, assemblatges, enllaços i compressions ZX0 executats. `tools/build_dandanator.py` per separat pressuposa que els artefactes compartits del DSK ja estan al dia.
+
+El primer build omple `obj/.build-cache/`. La memòria cau compara el contingut de les entrades i sortides, les ordres i les eines. Canviar només la data d'un fitxer no obliga a recompilar. Per a `main.c` i `front.c`, el build compara el resultat del preprocessament de l'SDCC quan canvien les entrades. Els CRC que el codi no utilitza no obliguen a recompilar. Un canvi a `enemy.c` compila el codi comú de C6 una vegada. Les cel·les i els spawns continuen sent específics de cada nivell. ZX0 reutilitza els blocs idèntics amb el mateix mode de compressió. Es mantenen les comprovacions de memòria i el bucle de convergència de les taules i els CRC.
+
+Amb `-f` s'ignora la memòria cau anterior i es poden reutilitzar resultats generats dins la mateixa execució. Es pot esborrar `obj/.build-cache/` per recuperar l'espai. Per provar la invalidació de la memòria cau de manera aïllada, executa `py -3 tools/check_build_cache.py`.
 
 ### Regenerar paquets d'un nivell
 

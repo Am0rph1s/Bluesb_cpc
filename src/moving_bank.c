@@ -1345,6 +1345,12 @@ void moving_bank_conveyor(void) {
         // coarse (qualsevol cinta a pantalla) i el heal corria cada frame
         // de fase encara que el Jake no toques la cinta (~4 ms/regal).
         for (s = 0; s < LEVEL_ANIM_SPAN_COUNT; s++, sp++) {
+#if LEVEL_ID == 3
+            // Keep the map and animation clocks in sync offscreen.
+            // Only the drawing pass can discard offscreen spans.
+            if ((u16)(((u16)sp->row << 1) - g_cam_row + 1) >= 21 ||
+                sp->col_end < lo || sp->col_start > hi) continue;
+#endif
             u8 qq = sp->seq;
             u8 p = s_anim_pos[qq];
             u8 prev = (p == 0) ? (u8)(s_anim_len[qq] - 1) : (u8)(p - 1);

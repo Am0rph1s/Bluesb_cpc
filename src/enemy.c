@@ -80,12 +80,8 @@ Projectile s_proj;
 // 16 px d'amplada, pero en Mode 0 segueix sent exactament 8 bytes per fila.
 static u8 s_proj_bg[2][56];
 
-// M1 v6: 1 si un enemic trepitja la caixa 16x30 del Jake. L'omple en2_update
-// (que ja recorre els enemics actius) amb la posicio de pantalla del frame
-// anterior (el marge de 15 px cobreix el lag) i el guard del dirty-flag el
-// llegeix abans de saltar-se el restore+blit. Aixi evitem l'error persistent
-// al lloc de la colisio (enemic dibuixat abans del Jake + save/restore creuat)
-// amb ~0,05 ms en lloc de recórrer 26 enemics al frame quiet.
+// Bit 2: overlap with Jake after this update. Keep it through the next
+// two frames so both video pages restore Jake before the enemy background.
 u8 g_en_overlap;
 
 // Pool de fons a BANC C6 0x7A00 (6x256 = 1536 B, 0x7A00..0x7FFF).
@@ -271,7 +267,7 @@ void en2_update(void) {
     g_en_view_y = (i16)(g_cam_row << 3);
     g_en_jake_x = (i16)(s_px8 >> 3);
     g_en_jake_y = (i16)(s_py8 >> 3);
-    g_en_overlap = 0;
+    g_en_overlap >>= 1;
 
     g_en_act_xmin = (i16)(g_en_view_x - 78);
     g_en_act_ymin8 = (i16)((g_en_view_y - 132) << 3);
@@ -280,15 +276,6 @@ void en2_update(void) {
         Enemy* e = &s_enemies[i];
         const Spawn* sp = &s_spawn[i];
         u8 kind = sp->kind;
-
-        // M1 v6: marca si aquest enemic trepitja la caixa del Jake.
-        // Coordenades de MON pels dos (g_en_jake_x/y = s_px8>>3/s_py8>>3):
-        // barrejar pantalla (s_mn_dsy) amb mon (e->y8>>3) feia que el check
-        // Y no coincidis mai i el guard no s'activava (error persistent al
-        // lloc de la colisio, vist en test real 21/11).
-        if ((u16)(e->x - g_en_jake_x + 15) < 31u &&
-            (u16)((e->y8 >> 3) - g_en_jake_y + 31) < 61u)
-            g_en_overlap = 1;
 
         if (e->dead) {
             if (e->dead == 1) {
@@ -299,7 +286,7 @@ void en2_update(void) {
                     e->dead = 2;
                 }
             }
-            continue;
+            goto check_overlap;
         }
 
         g_en_y = (i16)(e->y8 >> 3);
@@ -485,11 +472,55 @@ void en2_update(void) {
         }
 
         e->tick++;
+
+check_overlap:
+        // Test the position en2_draw will use, including a falling enemy.
+        if ((u16)(e->x - g_en_jake_x + 15) < 31u &&
+            (u16)((e->y8 >> 3) - g_en_jake_y + 31) < 61u)
+            g_en_overlap = 4;
     }
 
     if (s_proj.cooldown) s_proj.cooldown--;
     if (s_proj.kind) {
-        s_proj.x = (i16)(s_proj.x + (s_proj.vx >> 3));
+        // Ball only: accelerate by 5/8 px per tick (DOS 10/8 at half width).
+        // Keep CPC cap and truncate both directions towards zero.
+        __asm
+            ld a, (_s_proj + 9)
+            cp #27
+            jr nz, 00981$
+            ld hl, (_s_proj + 5)
+            ld a,l
+            bit 7,h
+            jr z, 00982$
+            neg
+00982$:
+            add a,#5
+            cp #113
+            jr c, 00983$
+            ld a,#112
+00983$:
+            bit 7,h
+            jr z, 00984$
+            neg
+            ld (_s_proj + 5),a
+            add a,#7
+            jr 00985$
+00984$:
+            ld (_s_proj + 5),a
+00985$:
+            ld l,a
+            jr 00986$
+00981$:
+            ld hl, (_s_proj + 5)
+00986$:
+            .rept 3
+            sra h
+            rr l
+            .endm
+            ld de, (_s_proj)
+            add hl,de
+            ld (_s_proj),hl
+        __endasm;
         s_proj.y8 = (i16)(s_proj.y8 + s_proj.vy);
         if (s_proj.kind != 10 && s_proj.kind != 27) {
             i8 vx = (i8)s_proj.vx;
@@ -663,8 +694,9 @@ void en2_check_player_hit(void) {
     if (s_proj.kind) {
         u8 proj_w = (u8)s_proj.dir;
         u8 is_ball = (s_proj.kind == 27);
+        // DOS: (10 + 8) / 2 = 9 Mode 0 pixels between centres, inclusive.
         u8 x_hit = is_ball
-            ? (u8)((u16)(s_proj.x - (i16)bc_a + 20) < 40)
+            ? (u8)((u16)(s_proj.x - (i16)bc_a + 9) < 19)
             : (u8)((u16)(s_proj.x - (i16)bc_a + proj_w) < (u8)(proj_w + 16));
         if (x_hit) {
             i16 proj_y = (i16)(s_proj.y8 >> 3);

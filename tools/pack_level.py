@@ -411,6 +411,19 @@ def build_level_pkg(level_idx=0, out_dir=None):
                              trig_bin[t * 10 + 2], b6,
                              trig_bin[t * 10 + 9])))
     trig_c = b"".join(trig_c)
+    if level_idx == 3:
+        # L4: tile 0 is also used as scenery. Only the beams in the
+        # first row of the rooms should stop a jump (solid op 20).
+        beam = remap[0]
+        solid = len(tile_order)
+        assert solid < 256 and tile_order[beam] == 0
+        tile_order.append(0)
+        tileset_c += tileset_c[beam * 64:(beam + 1) * 64]
+        trigger = trig_c[beam * 5:(beam + 1) * 5]
+        assert trigger[2] == 25
+        trig_c += trigger[:2] + bytes([20]) + trigger[3:]
+        width = len(rooms_c) // 10
+        rooms_c = rooms_c[:width].replace(bytes([beam]), bytes([solid])) + rooms_c[width:]
     trig_entries = [
         (k, remap[bg], av, sv, ah, sa, inst, ex, pop, al, b6)
         for (k, bg, av, sv, ah, sa, inst, ex, pop, al, b6) in trig_entries
@@ -692,6 +705,20 @@ def build_level_pkg(level_idx=0, out_dir=None):
     elif not used_popups:
         lines.append("    { " + ", ".join(["0"] * 60) + " },")
     lines.append("};")
+    # Les files ja estan ordenades. L'ultim index es el final exclusiu.
+    # L5 conserva el seu dibuixador de cel.les individuals i no usa la taula.
+    if level_idx != 4:
+        assert map_w == 128 and 0 < map_h <= 118
+        assert len(spans) <= 255
+        first = []
+        cursor = 0
+        for row in range(map_h + 1):
+            while cursor < len(spans) and spans[cursor][0] < row:
+                cursor += 1
+            first.append(cursor)
+        assert first[-1] == len(spans)
+        lines.append("static const u8 s_anim_first[LEVEL_MAP_H + 1] = { %s };" %
+                     ", ".join(map(str, first)))
     lines.append("#endif // LEVEL_PKG_DEFS_ONLY")
     lines.append("")
     lines.append("#endif")

@@ -278,6 +278,10 @@ sr_next$:
         MAP_MUT[idx] = MAP_PTR[idx + 1];
         MAP_MUT[idx - 1] = MAP_PTR[idx + 2];
     }
+    // L2: stagger the adjacent pair by about half a cycle.
+    g_mag_elevators[MAG_ELEVATOR_COUNT].wait = 26;
+    g_mag_elevators[MAG_ELEVATOR_COUNT + 1].direction = 1;
+    g_mag_elevators[MAG_ELEVATOR_COUNT + 1].wait = 40;
 #endif
 }
 
@@ -573,11 +577,11 @@ sc_next$:
     for (i = 0; i < LEVEL_PRESS_COUNT; i++, e++) {
         u8 row, col;
         e->delta_y = 0;
-        if ((u8)(e->map_col - bc) >= 38) {
-            e->direction = -1;
-            if (e->y <= 544) { e->y = 544; e->wait = 0; continue; }
-            e->wait = 40;
-        }
+        // L2 columns 65 and 71 share the union of both 38-column windows.
+        // Freeze them together so backtracking preserves their relative phase.
+        if (i < 2) {
+            if ((u8)(71 - bc) >= 44) continue;
+        } else if ((u8)(e->map_col - bc) >= 38) continue;
         if (e->wait < 40) { e->wait++; continue; }
         row = (u8)(e->y >> 4);
         col = e->map_col;
@@ -1332,56 +1336,184 @@ void moving_bank_conveyor(void) __naked {
     __endasm;
 }
 #else
+// Només el dibuix pot ometre trams. anim_tick_c5 manté el mapa sencer.
+static void draw_anim_spans(void) __naked {
+    __asm
+        ; Primera fila = cam / 2. Final exclusiu = (cam + 19) / 2 + 1.
+        ld      a, (_g_cam_row)
+        srl     a
+        cp      #LEVEL_MAP_H
+        ret     nc
+        ld      hl, #_s_anim_first
+        ld      e, a
+        ld      d, #0
+        add     hl, de
+        ld      c, (hl)
+        ld      a, (_g_cam_row)
+        add     a, #19
+        srl     a
+        inc     a
+        cp      #LEVEL_MAP_H
+        jr      c, 00901$
+        ld      a, #LEVEL_MAP_H
+00901$: ld      e, a
+        ld      hl, #_s_anim_first
+        add     hl, de
+        ld      a, (hl)
+        sub     c
+        ret     z
+        ld      b, a
+        ; D = ultima columna, E = primera (mapa de 128 columnes).
+        ld      hl, (_g_cam_x4)
+        ld      a, l
+        srl     a
+        ld      e, a
+        ld      a, l
+        add     a, #39
+        rra
+        ld      d, a
+        ld      l, c
+        ld      h, #0
+        add     hl, hl
+        add     hl, hl
+        push    de
+        ld      de, #_s_level_anim_spans
+        add     hl, de
+        pop     de
+        ; AnimSpan: fila, columna inicial, columna final, sequencia.
+00902$: inc     hl
+#if LEVEL_ID == 3
+        ld      a, d
+        cp      (hl)
+        inc     hl
+        jr      c, 00903$
+        ld      a, (hl)
+        cp      e
+        jr      c, 00903$
+#else
+        ; Als altres nivells cal avaluar el flag del jugador abans
+        ; de descartar intervals buits, com al bucle C original.
+        inc     hl
+        ld      a, (hl)
+#endif
+        push    bc
+        push    de
+        push    hl
+        call    00904$
+        pop     hl
+        pop     de
+        pop     bc
+00903$: inc     hl
+        inc     hl
+        djnz    00902$
+        ret
+
+        ; Retalla a la finestra: C = inici, B = final.
+00904$: cp      d
+        jr      c, 00905$
+        ld      a, d
+00905$: ld      b, a
+        dec     hl
+        ld      a, (hl)
+        cp      e
+        jr      nc, 00906$
+        ld      a, e
+00906$: ld      c, a
+        dec     hl
+        ld      d, (hl)
+        inc     hl
+        inc     hl
+        inc     hl
+        ld      e, (hl)
+        push    de
+        push    bc
+        ; Compara el tile actual amb el previ, inclos el retorn a fase 0.
+        ld      d, #0
+        ld      hl, #_s_anim_pos
+        add     hl, de
+        ld      b, (hl)
+        ld      a, b
+        or      a
+        jr      nz, 00907$
+        ld      hl, #_s_anim_len
+        add     hl, de
+        ld      a, (hl)
+00907$: dec     a
+        ld      c, a
+        ld      hl, #_s_anim_off
+        add     hl, de
+        ld      a, (hl)
+        ld      e, a
+        ld      hl, #_s_anim_data
+        add     hl, de
+        ld      e, b
+        push    hl
+        add     hl, de
+        ld      a, (hl)
+        pop     hl
+        ld      e, c
+        add     hl, de
+        cp      (hl)
+        pop     bc
+        pop     de
+        ret     z
+        ld      e, a
+        ; Mateixa interseccio amb el jugador que al bucle C (aritmetica u8).
+        ld      a, (_g_cam_row)
+        ld      l, a
+        ld      a, d
+        add     a, a
+        sub     l
+        add     a, a
+        add     a, a
+        add     a, a
+        ld      h, a
+        add     a, #16
+        ld      l, a
+        ld      a, (_s_mn_dsy)
+        cp      l
+        jr      nc, 00908$
+        add     a, #30
+        cp      h
+        jr      c, 00908$
+        jr      z, 00908$
+        ld      a, (_g_cam_x4)
+        ld      l, a
+        ld      a, b
+        inc     a
+        add     a, a
+        sub     l
+        ld      h, a
+        ld      a, (_s_mn_dsx)
+        cp      h
+        jr      nc, 00908$
+        add     a, #8
+        ld      h, a
+        ld      a, c
+        add     a, a
+        sub     l
+        cp      h
+        jr      nc, 00908$
+        ld      a, #1
+        ld      (_g_spr_tile_stomp), a
+00908$: ld      h, d
+        ld      l, c
+        ld      a, b
+        sub     c
+#if LEVEL_ID != 3
+        ret     c
+#endif
+        inc     a
+        ld      d, a
+        jp      _render_span_world
+    __endasm;
+}
+
 void moving_bank_conveyor(void) {
     u8 page = (u8)bc_a;
     if (page < 2 && s_page_conveyor_phase[page] != s_conveyor_phase) {
-        u8 s;
-        const AnimSpan* sp = s_level_anim_spans;
-        u8 lo = (u8)(g_cam_x4 >> 1);
-        u8 hi = (u8)((g_cam_x4 + 39) >> 1);
         s_page_conveyor_phase[page] = s_conveyor_phase;
-        // M1 (fine): el stomp NOMES si un span re-dibuixat interseca la
-        // caixa del Jake (bytes dsx..dsx+8, files dsy..dsy+29). Abans era
-        // coarse (qualsevol cinta a pantalla) i el heal corria cada frame
-        // de fase encara que el Jake no toques la cinta (~4 ms/regal).
-        for (s = 0; s < LEVEL_ANIM_SPAN_COUNT; s++, sp++) {
-#if LEVEL_ID == 3
-            // Keep the map and animation clocks in sync offscreen.
-            // Only the drawing pass can discard offscreen spans.
-            if ((u16)(((u16)sp->row << 1) - g_cam_row + 1) >= 21 ||
-                sp->col_end < lo || sp->col_start > hi) continue;
-#endif
-            u8 qq = sp->seq;
-            u8 p = s_anim_pos[qq];
-            u8 prev = (p == 0) ? (u8)(s_anim_len[qq] - 1) : (u8)(p - 1);
-            u8 off = s_anim_off[qq];
-            u8 tile = s_anim_data[off + p];
-            if (tile != s_anim_data[off + prev]) {
-                u8 r = sp->row;
-                if ((u16)(((u16)r << 1) - g_cam_row + 1) < 21) {
-                    u8 c = sp->col_start;
-                    u8 c1 = sp->col_end;
-                    if (c < lo) c = lo;
-                    if (c1 > hi) c1 = hi;
-                    // interseccio amb la caixa del Jake?
-                    {
-                        u8 sy0 = (u8)((((u16)r << 1) - g_cam_row) << 3);
-                        u8 sc0 = (u8)(((u16)c << 1) - g_cam_x4);
-                        u8 sc1 = (u8)((((u16)c1 + 1) << 1) - g_cam_x4);
-                        if ((u8)(sy0 + 16) > (u8)s_mn_dsy &&
-                            sy0 < (u8)(s_mn_dsy + 30) &&
-                            sc1 > (u8)s_mn_dsx &&
-                            sc0 < (u8)(s_mn_dsx + 8)) {
-                            g_spr_tile_stomp = 1;
-                        }
-                    }
-                    if (c <= c1) {
-                        render_span_world((u16)(((u16)r << 8) | c),
-                                          (u16)(((u16)(u8)(c1 - c + 1) << 8) | tile));
-                    }
-                }
-            }
-        }
+        draw_anim_spans();
     }
 
 #if LEVEL_HAS_BALLOON

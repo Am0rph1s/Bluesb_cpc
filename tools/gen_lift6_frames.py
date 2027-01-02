@@ -18,18 +18,18 @@ SQV = os.path.join(PROJ, "assets", "bbdata", "ENEMI6.SQV")
 OUT_BIN = os.path.join(PROJ, "assets", "bbdata", "LIFT6.BIN")
 
 
-# Grid explicit 16x14 Mode 0 fidel a ENEMI6.SQV[14] amb la paleta real de L6:
-#   0=Bright White, 3=Sky Blue, 4=Blue, 7=Pastel Cyan, 8=Cyan, 11=Black, 13=Bright Red, None=transparent.
+# Grid explicit 16x14 Mode 0 fidel 1:1 a ENEMI6.SQV[14] amb la paleta real de L6:
+#   0=Bright White, 2=Magenta, 6=Red, 11=Black, 15=Pastel Blue, None=transparent.
 L6_LIFT_GRID = [
     [None] + [11] * 14 + [None],
-    [11] + [0] * 14 + [11],
-    [11] + [7] * 14 + [11],
-    [11, 8, 0, 8, 8, 8, 0, 8, 8, 0, 8, 8, 8, 0, 8, 11],
-    [11, 8, 11, 8, 8, 8, 11, 8, 8, 11, 8, 8, 8, 11, 8, 11],
-    [11, 8, 7, 8, 8, 8, 7, 8, 8, 7, 8, 8, 8, 7, 8, 11],
-    [11] + [7] * 14 + [11],
-    [11] + [4] * 14 + [11],
-] + [[None, 11, 3, 11, 13, 11, 3, 11, 11, 13, 11, 3, 11, 13, 11, None] for _ in range(6)]
+    [11] + [2] * 14 + [11],
+    [11] + [15] * 14 + [11],
+    [11, 15, 0, 15, 15, 15, 0, 15, 15, 0, 15, 15, 15, 0, 15, 11],
+    [11, 15, 11, 15, 15, 15, 11, 15, 15, 11, 15, 15, 15, 11, 15, 11],
+    [11, 15, 2, 15, 15, 15, 2, 15, 15, 2, 15, 15, 15, 2, 15, 11],
+    [11] + [15] * 14 + [11],
+    [11, 6, 2, 6, 2, 6, 2, 6, 2, 6, 2, 6, 2, 6, 2, 11],
+] + [[None, 11, 6, 11, 6, 11, 6, 11, 11, 6, 11, 6, 11, 6, 11, None] for _ in range(6)]
 
 
 def build_lift_frame():
